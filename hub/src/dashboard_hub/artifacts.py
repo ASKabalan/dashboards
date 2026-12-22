@@ -157,7 +157,7 @@ def publish(source: str, slug: str | None = None, title: str | None = None, desc
     get_artifact or the last publish returned; a stale base_version is refused so that no change is lost.
     title, description: shown in the gallery; the title defaults to the page's <title> or the first heading.
     kind: page, document, dashboard, code-diff, study-guide or media (guessed when left out).
-    folder: gallery folder, nested with '/', e.g. 'Research/Spherical'. New artifacts go to 'Unsorted'.
+    folder: gallery folder, nested with '/', e.g. 'Research/Spherical'. New artifacts go to the top level.
     tags: replaces the artifact's tags.
     runtime: ['dash'] for a page written for the dash runtime; every page gets the hub runtime.
     source_skill, source_update: the skill that made it and the command that rebuilds it (e.g.
@@ -260,7 +260,7 @@ def publish(source: str, slug: str | None = None, title: str | None = None, desc
                     if entry.name not in KEEP:
                         shutil.rmtree(entry) if entry.is_dir() else entry.unlink()
             else:
-                meta = {"slug": slug, "created": now_iso(), "folder": "Unsorted", "tags": [], "pinned": False,
+                meta = {"slug": slug, "created": now_iso(), "folder": "", "tags": [], "pinned": False,
                         "archived": False}
             shutil.copytree(stage, target, dirs_exist_ok=True)
             files_changed = subprocess.run(
@@ -283,7 +283,7 @@ def publish(source: str, slug: str | None = None, title: str | None = None, desc
             })
             (target / "artifact.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
             hub = json.loads((clone / "hub.json").read_text())
-            if meta["folder"] not in hub["folders"]:
+            if meta["folder"] and meta["folder"] not in hub["folders"]:
                 hub["folders"] = sorted(hub["folders"] + [meta["folder"]])
                 (clone / "hub.json").write_text(json.dumps(hub, indent=2, ensure_ascii=False) + "\n")
             commit_and_push(clone, config, [f"artifacts/{slug}", "hub.json"],
@@ -407,8 +407,8 @@ def organize(slug: str, folder: str | None = None, title: str | None = None, des
              pinned: bool | None = None, archived: bool | None = None) -> dict:
     """Move, rename, tag, pin or archive an artifact. Its files and version do not change.
 
-    folder: nested with '/', e.g. 'Research/Spherical'. tags replaces all tags; add_tags and remove_tags change
-    some. Leave out what should stay as it is.
+    folder: nested with '/', e.g. 'Research/Spherical'; '' moves it to the top level. tags replaces all tags;
+    add_tags and remove_tags change some. Leave out what should stay as it is.
     """
     config = load_config()
     clone = ensure_clone(config)
@@ -424,7 +424,7 @@ def organize(slug: str, folder: str | None = None, title: str | None = None, des
                                        "pinned": pinned, "archived": archived}.items() if v is not None})
         path.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
         hub = json.loads((clone / "hub.json").read_text())
-        if meta["folder"] not in hub["folders"]:
+        if meta["folder"] and meta["folder"] not in hub["folders"]:
             hub["folders"] = sorted(hub["folders"] + [meta["folder"]])
             (clone / "hub.json").write_text(json.dumps(hub, indent=2, ensure_ascii=False) + "\n")
         commit_and_push(clone, config, [f"artifacts/{slug}/artifact.json", "hub.json"], f"Organise {slug}")
@@ -567,7 +567,7 @@ def init_hub(repo: str, remote: str | None = None, viewer: str = DEFAULT_VIEWER,
     if not heads.stdout.strip():
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run(["git", "init", "--quiet", "-b", "main", tmp], check=True, capture_output=True)
-            hub = {"version": 1, "title": "Dashboard", "folders": ["Unsorted"]}
+            hub = {"version": 1, "title": "Dashboard", "folders": []}
             pathlib.Path(tmp, "hub.json").write_text(json.dumps(hub, indent=2) + "\n")
             shutil.copy2(PACKAGE / "guide" / "private-repo.md", pathlib.Path(tmp, "README.md"))
             subprocess.run(["git", "-C", tmp, "add", "-A"], check=True, capture_output=True)

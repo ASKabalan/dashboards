@@ -1,7 +1,7 @@
 // The hub app: the gallery, the viewer, settings, sync with the private repository through the GitHub REST
 // API, the outbox for writes made offline, and the bridge that artifact pages talk to (runtime/hub.js).
 import {clear, entries, read, remove, write} from "./lib/store.js";
-import {BLOB_CACHE, GitHubError, base64, blob, decodeBase64, encodePath, github} from "./lib/github.js";
+import {BLOB_CACHE, BLOB_KEY, GitHubError, base64, blob, decodeBase64, encodePath, github} from "./lib/github.js";
 
 const ICONS = {
   more: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
@@ -9,6 +9,7 @@ const ICONS = {
   offline: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11m0 0l-4-4m4 4l4-4M5 19h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
   moon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg>',
   sun: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  folder: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2.2h8.4A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></svg>',
 };
 const ID = /^[A-Za-z0-9._-]{1,128}$/;
 const darkQuery = matchMedia("(prefers-color-scheme: dark)");
@@ -28,6 +29,10 @@ const app = {
   flushTimer: null,
   viewing: null,           // {slug, tree, latest, path, params, subscriptions}
   menuSlug: null,
+  usage: null,             // {usage, quota}: what this device's storage holds and allows, as the browser estimates it
+  galleryHash: null,       // the gallery view that the viewer's back button returns to
+  separatorEdit: null,     // {block, id}: the separator the dialog adds (id null) or changes
+  drag: {press: null, active: null, droppedAt: 0}, // a press on the main page, and what it drags
 };
 
 function escapeHtml(text) {
@@ -90,7 +95,9 @@ async function refresh() {
 async function loadHubFiles() {
   const byPath = new Map(app.tree.entries.map((e) => [e.path, e]));
   if (byPath.has("hub.json")) {
-    app.hub = JSON.parse(await (await blob(app.settings, byPath.get("hub.json").sha)).text());
+    // with the arrangement made on this device and not sent yet
+    app.hub = {...JSON.parse(await (await blob(app.settings, byPath.get("hub.json").sha)).text()),
+               ...(await read("outbox", "hub.json"))?.patch};
     await write("state", "hub", app.hub);
   }
   const folders = app.tree.entries.filter((e) => e.type === "tree" && /^artifacts\/[^/]+$/.test(e.path));
@@ -297,6 +304,49 @@ async function keepOffline(slug, announce) {
   if (announce) showToast(`${record.meta.title} is kept on this device.`);
   renderGallery();
   renderViewerBar();
+  refreshUsage();
+}
+
+// Remove dashboards' files from the device. Their pictures and artifact.json stay, so that the gallery shows them
+// offline, and so do the files that the dashboards still kept offline use.
+async function clearOffline(slugs) {
+  for (const slug of slugs) {
+    app.kept.delete(slug);
+    await remove("kept", slug);
+  }
+  const staying = new Set();
+  for (const [slug, record] of app.metas) {
+    for (const tree of new Set([record.tree, app.kept.get(slug)?.tree].filter(Boolean))) {
+      for (const [path, file] of Object.entries((await read("manifests", tree))?.files ?? {})) {
+        if (app.kept.has(slug) || path === "artifact.json" || path === record.meta.thumbnail?.light
+            || path === record.meta.thumbnail?.dark) staying.add(file.sha);
+      }
+    }
+  }
+  const cache = await caches.open(BLOB_CACHE);
+  for (const slug of slugs) {
+    for (const file of Object.values((await read("manifests", app.metas.get(slug).tree))?.files ?? {})) {
+      if (!staying.has(file.sha)) await cache.delete(`${BLOB_KEY}${file.sha}`);
+    }
+  }
+  renderGallery();
+  renderViewerBar();
+  refreshUsage();
+}
+
+// the storage line at the bottom of the menu on the left
+async function refreshUsage() {
+  const {usage = 0, quota = 0} = (await navigator.storage?.estimate?.()) ?? {};
+  app.usage = {usage, quota};
+  const link = document.querySelector("#storage-link span");
+  if (link) link.textContent = formatBytes(usage);
+  const bar = document.querySelector("#storage-bar i");
+  if (bar) bar.style.width = `${quota ? Math.max(1, 100 * usage / quota) : 0}%`;
+}
+
+function formatBytes(bytes) {
+  return bytes >= 2 ** 30 ? `${(bytes / 2 ** 30).toFixed(1)} GB` : bytes >= 2 ** 20 ? `${(bytes / 2 ** 20).toFixed(1)} MB`
+    : `${Math.round(bytes / 2 ** 10)} KB`;
 }
 
 // ---- gallery ------------------------------------------------------------------------------------------------
@@ -310,7 +360,7 @@ function parseRoute() {
   }
   const listing = /^#\/(f|t)\/(.+)$/.exec(hash);
   if (listing) return {view: listing[1] === "f" ? "folder" : "tag", value: decodeURIComponent(listing[2])};
-  return {view: {"#/pinned": "pinned", "#/archived": "archived", "#/settings": "settings"}[hash] ?? "all"};
+  return {view: {"#/pinned": "pinned", "#/archived": "archived", "#/settings": "settings", "#/storage": "storage"}[hash] ?? "home"};
 }
 
 function titleCard(meta) {
@@ -328,67 +378,187 @@ function whenText(iso) {
   return relative.format(0, "minute");
 }
 
-function renderGallery() {
-  const route = parseRoute();
-  const all = [...app.metas.values()].map((r) => r.meta);
-  const words = document.querySelector("#search").value.toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = all.filter((m) => {
-    if (route.view === "archived" ? !m.archived : m.archived) return false;
-    if (route.view === "pinned" && !m.pinned) return false;
-    if (route.view === "folder" && m.folder !== route.value && !m.folder?.startsWith(`${route.value}/`)) return false;
-    if (route.view === "tag" && !m.tags?.includes(route.value)) return false;
-    const haystack = [m.slug, m.title, m.description, m.folder, ...(m.tags ?? [])].join(" ").toLowerCase();
-    return words.every((w) => haystack.includes(w));
-  }).sort((a, b) => (b.pinned === true) - (a.pinned === true) || (b.updated ?? "").localeCompare(a.updated ?? ""));
+// A folder's subfolders and dashboards ("" is the top level), with their separators, in the order kept in
+// hub.json's layout. Those the layout does not list come first: folders by name, dashboards newest first.
+function folderContent(container, folderNames, live) {
+  const stored = app.hub.layout?.[container] ?? {};
+  const subfolders = [...folderNames].filter((name) => name.slice(0, Math.max(0, name.lastIndexOf("/"))) === container).sort();
+  const slugs = live.filter((m) => (m.folder ?? "") === container)
+    .sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? "")).map((m) => m.slug);
+  const folders = [...new Set(stored.folders ?? [])].filter((item) => item?.separator !== undefined || subfolders.includes(item));
+  const dashboards = [...new Set(stored.dashboards ?? [])].filter((item) => item?.separator !== undefined || slugs.includes(item));
+  return {folders: [...subfolders.filter((name) => !folders.includes(name)), ...folders],
+          dashboards: [...slugs.filter((slug) => !dashboards.includes(slug)), ...dashboards]};
+}
 
-  const theme = currentTheme();
-  const heading = {all: "All artifacts", pinned: "Pinned", archived: "Archived", folder: route.value, tag: `Tag: ${route.value}`}[route.view];
-  const cards = shown.map((m) => {
-    const record = app.metas.get(m.slug);
-    const thumb = m.thumbnail && (theme === "dark" && m.thumbnail.dark ? m.thumbnail.dark : m.thumbnail.light ?? m.thumbnail.dark);
-    const picture = thumb ? `<img loading="lazy" alt="" src="view/${m.slug}/${record.tree}/${encodePath(thumb)}">` : titleCard(m);
-    return `<article class="card" data-slug="${m.slug}">
-      <a class="thumb" href="#/a/${m.slug}">${picture}</a>
+// the folder tree of the menu on the left, in the order of the main page
+function folderTree(container, depth, folderNames, live, route) {
+  return folderContent(container, folderNames, live).folders.filter((item) => typeof item === "string").map((name) => {
+    const count = live.filter((m) => m.folder === name || m.folder?.startsWith(`${name}/`)).length;
+    const active = route.view === "folder" && route.value === name ? " active" : "";
+    return `<a class="nav-item${active}" style="--depth:${depth}" href="#/f/${encodeURIComponent(name)}">${escapeHtml(name.split("/").pop())}<span>${count}</span></a>`
+      + folderTree(name, depth + 1, folderNames, live, route);
+  }).join("");
+}
+
+// a line with its name on the left, among folders or among dashboards
+function separatorHtml(item) {
+  return `<div class="separator" data-key="s:${escapeHtml(item.id)}" data-action="separator"><span>${escapeHtml(item.separator)}</span></div>`;
+}
+
+function cardHtml(m, theme) {
+  const record = app.metas.get(m.slug);
+  const thumb = m.thumbnail && (theme === "dark" && m.thumbnail.dark ? m.thumbnail.dark : m.thumbnail.light ?? m.thumbnail.dark);
+  const picture = thumb ? `<img loading="lazy" alt="" draggable="false" src="view/${m.slug}/${record.tree}/${encodePath(thumb)}">` : titleCard(m);
+  return `<article class="card" data-key="d:${m.slug}" data-slug="${m.slug}">
+      <a class="thumb" href="#/a/${m.slug}" draggable="false">${picture}</a>
       <div class="card-body">
-        <a class="card-title" href="#/a/${m.slug}">${escapeHtml(m.title)}</a>
+        <a class="card-title" href="#/a/${m.slug}" draggable="false">${escapeHtml(m.title)}</a>
         <div class="card-meta"><span class="kind">${escapeHtml(m.kind ?? "page")}</span>
-          <span>${escapeHtml(m.folder)}</span><span>${escapeHtml(whenText(m.updated))}</span>
+          ${m.folder ? `<span>${escapeHtml(m.folder)}</span>` : ""}<span>${escapeHtml(whenText(m.updated))}</span>
           ${m.pinned ? `<span class="flag" title="Pinned">${ICONS.pin}</span>` : ""}
           ${app.kept.has(m.slug) ? `<span class="flag" title="Kept offline">${ICONS.offline}</span>` : ""}</div>
       </div>
       <button class="icon more" type="button" data-action="menu" aria-label="Actions for ${escapeHtml(m.title)}">${ICONS.more}</button>
     </article>`;
-  }).join("");
-  const empty = !app.settings ? '<p class="empty">Open <a href="#/settings">Settings</a> to connect the app to your hub.</p>'
-    : all.length === 0 ? '<p class="empty">Nothing published yet. Agents publish with <code>dashboard publish</code>.</p>'
-    : '<p class="empty">No artifact matches.</p>';
-  const keepFolder = route.view === "folder" && shown.length ? '<button type="button" data-action="keep-folder">Keep this folder offline</button>' : "";
-  document.querySelector("#gallery").innerHTML = `<div class="gallery-head"><h1>${escapeHtml(heading)}</h1>${keepFolder}</div>`
-    + (shown.length ? `<div class="grid">${cards}</div>` : empty);
+}
 
-  // the sidebar: views, the folder tree with counts, the tags
+function renderGallery() {
+  if (app.drag.active) return; // the drop draws it
+  const route = parseRoute();
+  const all = [...app.metas.values()].map((r) => r.meta);
   const live = all.filter((m) => !m.archived);
+  const theme = currentTheme();
+  const words = document.querySelector("#search").value.toLowerCase().split(/\s+/).filter(Boolean);
   const folderNames = new Set([...(app.hub.folders ?? []), ...live.map((m) => m.folder)].filter(Boolean));
   for (const name of [...folderNames]) name.split("/").forEach((_, i, parts) => folderNames.add(parts.slice(0, i + 1).join("/")));
-  const folderItems = [...folderNames].sort().map((name) => {
-    const count = live.filter((m) => m.folder === name || m.folder?.startsWith(`${name}/`)).length;
-    const depth = name.split("/").length - 1;
-    const active = route.view === "folder" && route.value === name ? " active" : "";
-    return `<a class="nav-item${active}" style="--depth:${depth}" href="#/f/${encodeURIComponent(name)}">${escapeHtml(name.split("/").pop())}<span>${count}</span></a>`;
-  }).join("");
+
+  // the menu on the left, for going places: views, the folder tree, tags, storage
   const tagCounts = new Map();
   for (const m of live) for (const tag of m.tags ?? []) tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
   const tagItems = [...tagCounts].sort().map(([tag, count]) => {
     const active = route.view === "tag" && route.value === tag ? " active" : "";
     return `<a class="tag${active}" href="#/t/${encodeURIComponent(tag)}">${escapeHtml(tag)} <span>${count}</span></a>`;
   }).join("");
-  document.querySelector("#sidebar").innerHTML = `<a class="nav-item${route.view === "all" ? " active" : ""}" href="#/">All<span>${live.length}</span></a>`
+  const usage = app.usage ?? {usage: 0, quota: 0};
+  document.querySelector("#sidebar").innerHTML = `<a class="nav-item${route.view === "home" ? " active" : ""}" href="#/">Home<span>${live.length}</span></a>`
     + `<a class="nav-item${route.view === "pinned" ? " active" : ""}" href="#/pinned">Pinned<span>${live.filter((m) => m.pinned).length}</span></a>`
-    + `<h2>Folders</h2>${folderItems}`
+    + `<h2>Folders</h2>${folderTree("", 0, folderNames, live, route)}`
     + (tagItems ? `<h2>Tags</h2><div class="tags">${tagItems}</div>` : "")
-    + `<a class="nav-item${route.view === "archived" ? " active" : ""}" href="#/archived">Archived<span>${all.length - live.length}</span></a>`;
+    + `<a class="nav-item${route.view === "archived" ? " active" : ""}" href="#/archived">Archived<span>${all.length - live.length}</span></a>`
+    + `<a class="nav-item${route.view === "storage" ? " active" : ""}" id="storage-link" href="#/storage">Storage<span>${formatBytes(usage.usage)}</span></a>`
+    + `<div class="usage-bar" id="storage-bar" aria-hidden="true"><i style="width:${usage.quota ? Math.max(1, 100 * usage.usage / usage.quota) : 0}%"></i></div>`;
   document.querySelector("#folders").innerHTML = [...folderNames].sort().map((n) => `<option value="${escapeHtml(n)}">`).join("");
   document.querySelector(".brand").textContent = app.hub.title ?? "Dashboard";
+
+  if (route.view === "storage") {
+    renderStorage();
+    return;
+  }
+  const gallery = document.querySelector("#gallery");
+  const empty = !app.settings ? '<p class="empty">Open <a href="#/settings">Settings</a> to connect the app to your hub.</p>'
+    : all.length === 0 ? '<p class="empty">Nothing published yet. Agents publish with <code>dashboard publish</code>.</p>'
+    : '<p class="empty">No artifact matches.</p>';
+
+  // Home and the folders, when not searching: the folders inside, then the dashboards, in the order they were dragged into
+  if ((route.view === "home" || route.view === "folder") && !words.length) {
+    const container = route.view === "home" ? "" : route.value;
+    const content = folderContent(container, folderNames, live);
+    const parts = container ? container.split("/") : [];
+    const path = `<h1 class="path">${container ? '<a href="#/" data-folder="">Home</a>' : "Home"}${parts.map((part, i) => {
+      const name = parts.slice(0, i + 1).join("/");
+      return '<span aria-hidden="true">›</span>' + (i === parts.length - 1 ? `<span>${escapeHtml(part)}</span>`
+        : `<a href="#/f/${encodeURIComponent(name)}" data-folder="${escapeHtml(name)}">${escapeHtml(part)}</a>`);
+    }).join("")}</h1>`;
+    const inside = live.filter((m) => m.folder === container || m.folder?.startsWith(`${container}/`));
+    const keepFolder = !container || !inside.length ? ""
+      : inside.every((m) => app.kept.has(m.slug)) ? `<button type="button" data-action="clear-folder">Clear this folder's offline copy</button>`
+      : '<button type="button" data-action="keep-folder">Keep this folder offline</button>';
+    const folderItems = content.folders.map((item) => typeof item !== "string" ? separatorHtml(item)
+      : `<a class="folder-tile" data-key="f:${escapeHtml(item)}" data-folder="${escapeHtml(item)}" href="#/f/${encodeURIComponent(item)}" draggable="false">`
+        + `${ICONS.folder}<span class="ft-name">${escapeHtml(item.split("/").pop())}</span>`
+        + `<span class="ft-count">${live.filter((m) => m.folder === item || m.folder?.startsWith(`${item}/`)).length}</span></a>`).join("");
+    const dashboardItems = content.dashboards.map((item) => typeof item !== "string" ? separatorHtml(item)
+      : cardHtml(app.metas.get(item).meta, theme)).join("");
+    gallery.innerHTML = `<div class="gallery-head">${path}${keepFolder}</div>`
+      + (content.folders.length ? `<div class="arranged folders" data-block="folders" data-container="${escapeHtml(container)}">${folderItems}</div>`
+        + '<button type="button" class="add-separator" data-action="add-separator" data-block="folders">+ Separator</button>' : "")
+      + (content.dashboards.length ? `<div class="arranged dashboards" data-block="dashboards" data-container="${escapeHtml(container)}">${dashboardItems}</div>`
+        + '<button type="button" class="add-separator" data-action="add-separator" data-block="dashboards">+ Separator</button>' : "")
+      + (content.folders.length || content.dashboards.length ? "" : container ? '<p class="empty">This folder is empty.</p>' : empty);
+    return;
+  }
+
+  // Pinned, a tag, Archived and search results: every dashboard that matches, newest first
+  const shown = all.filter((m) => {
+    if (route.view === "archived" ? !m.archived : m.archived) return false;
+    if (route.view === "pinned" && !m.pinned) return false;
+    if (route.view === "tag" && !m.tags?.includes(route.value)) return false;
+    const haystack = [m.slug, m.title, m.description, m.folder, ...(m.tags ?? [])].join(" ").toLowerCase();
+    return words.every((w) => haystack.includes(w));
+  }).sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? ""));
+  const heading = {pinned: "Pinned", archived: "Archived", tag: `Tag: ${route.value}`}[route.view] ?? "Search";
+  gallery.innerHTML = `<div class="gallery-head"><h1>${escapeHtml(heading)}</h1></div>`
+    + (shown.length ? `<div class="grid">${shown.map((m) => cardHtml(m, theme)).join("")}</div>` : empty);
+}
+
+// ---- storage ------------------------------------------------------------------------------------------------
+
+function storageBarHtml(label, bytes, scale) {
+  return `<span>${escapeHtml(label)}</span><div class="usage-bar"><i style="width:${bytes ? Math.max(1, 100 * bytes / scale) : 0}%"></i></div>`
+    + `<span>${formatBytes(bytes)}</span>`;
+}
+
+// What the files on this device take, per top-level folder and per dashboard, each with a Clear button. A
+// dashboard's size leaves out its picture and artifact.json, which a Clear keeps for the gallery.
+async function renderStorage() {
+  await refreshUsage();
+  const {usage, quota} = app.usage;
+  const persisted = await navigator.storage?.persisted?.();
+  const cache = await caches.open(BLOB_CACHE);
+  const cached = new Set((await cache.keys()).map((request) => request.url.slice(BLOB_KEY.length)));
+  const current = new Set(); // every file of the dashboards' latest versions
+  const sizes = new Map();   // git blob id -> bytes, for the files that a Clear removes
+  const groups = new Map();  // top-level folder ("" for the top level) -> {shas, dashboards: [{meta, bytes}]}
+  for (const record of app.metas.values()) {
+    const files = Object.entries((await read("manifests", record.tree))?.files ?? {});
+    for (const [, file] of files) current.add(file.sha);
+    const removable = new Map(files.filter(([path, file]) => cached.has(file.sha) && path !== "artifact.json"
+      && path !== record.meta.thumbnail?.light && path !== record.meta.thumbnail?.dark).map(([, file]) => [file.sha, file.size]));
+    if (!removable.size) continue;
+    const top = (record.meta.folder ?? "").split("/")[0];
+    const group = groups.get(top) ?? {shas: new Set(), dashboards: []};
+    for (const [sha, size] of removable) {
+      sizes.set(sha, size);
+      group.shas.add(sha);
+    }
+    group.dashboards.push({meta: record.meta, bytes: [...removable.values()].reduce((total, size) => total + size, 0)});
+    groups.set(top, group);
+  }
+  let older = 0;
+  for (const sha of cached) if (!current.has(sha)) older += (await (await cache.match(`${BLOB_KEY}${sha}`))?.blob())?.size ?? 0;
+  const counted = [...sizes.values()].reduce((total, size) => total + size, 0) + older;
+  const scale = Math.max(usage, counted, 1);
+  const rows = [...groups].map(([top, group]) => ({top, dashboards: group.dashboards.sort((a, b) => b.bytes - a.bytes),
+                                                   bytes: [...group.shas].reduce((total, sha) => total + sizes.get(sha), 0)}))
+    .sort((a, b) => b.bytes - a.bytes);
+  if (parseRoute().view !== "storage") return; // left the page while counting
+  document.querySelector("#gallery").innerHTML = '<div class="gallery-head"><h1>Storage</h1></div>'
+    + `<section class="panel"><div class="usage-bar wide"><i style="width:${quota ? Math.max(1, 100 * usage / quota) : 0}%"></i></div>`
+    + `<p class="hint">${formatBytes(usage)} used of the ${formatBytes(quota)} that the browser allows. `
+    + `${persisted ? "The browser keeps these files." : "The browser may remove these files when the device runs out of space."}</p>`
+    + `<div class="storage-bars">${rows.map((row) => storageBarHtml(row.top || "Top level", row.bytes, scale)).join("")}`
+    + `${storageBarHtml("Older versions", older, scale)}${storageBarHtml("The app, pictures and lists", Math.max(0, usage - counted), scale)}</div></section>`
+    + '<section class="panel"><h2>On this device</h2>'
+    + (rows.length ? "" : '<p class="hint">No dashboard has files on this device.</p>')
+    + rows.map((row) => `<div class="storage-group"><div class="storage-row head"><strong>${escapeHtml(row.top || "Top level")}</strong>`
+      + `<span>${formatBytes(row.bytes)}</span><button type="button" data-action="clear-group" data-folder="${escapeHtml(row.top)}">Clear</button></div>`
+      + row.dashboards.map((d) => `<div class="storage-row"><a href="#/a/${d.meta.slug}">${escapeHtml(d.meta.title)}</a>`
+        + `${app.kept.has(d.meta.slug) ? '<span class="hint">kept offline</span>' : ""}<span>${formatBytes(d.bytes)}</span>`
+        + `<button type="button" data-action="clear-offline" data-slug="${d.meta.slug}">Clear</button></div>`).join("") + "</div>").join("")
+    + `<div class="storage-row head"><strong>Older versions</strong><span>${formatBytes(older)}</span>`
+    + '<button type="button" data-action="clear-older">Clear</button></div>'
+    + '<div class="row"><button type="button" class="danger" data-action="clear-all">Remove downloaded files</button></div></section>';
 }
 
 async function renderStatus() {
@@ -412,6 +582,8 @@ async function renderStatus() {
 function openViewer(slug, tree, path, params, reload) {
   const record = app.metas.get(slug);
   const frame = document.querySelector("#frame");
+  document.querySelector("#back").setAttribute("href", app.galleryHash
+    ?? (record?.meta.folder ? `#/f/${encodeURIComponent(record.meta.folder)}` : "#/"));
   if (!record && !tree) {
     document.querySelector("#viewer-title").textContent = app.tree ? `No artifact named ${slug}` : "Loading…";
     frame.removeAttribute("src");
@@ -436,7 +608,7 @@ function renderViewerBar() {
   const record = app.metas.get(viewing.slug);
   document.querySelector("#viewer-title").textContent = record?.meta.title ?? viewing.slug;
   const keep = document.querySelector("#keep");
-  keep.textContent = app.kept.has(viewing.slug) ? "Kept offline" : "Keep offline";
+  keep.textContent = app.kept.has(viewing.slug) ? "Clear offline copy" : "Keep offline";
   keep.disabled = !record;
   const versions = document.querySelector("#versions");
   if (versions.dataset.slug !== viewing.slug) {
@@ -556,11 +728,6 @@ function renderSettings() {
   form.token.placeholder = app.settings?.token ? "Saved on this device; type a new one to replace it" : "github_pat_…";
   form.token.required = !app.settings?.token;
   form.name.value = app.settings?.name ?? "";
-  navigator.storage?.estimate?.().then(async ({usage, quota}) => {
-    const persisted = await navigator.storage.persisted?.();
-    document.querySelector("#storage-usage").textContent = `${(usage / 2 ** 20).toFixed(1)} MB used of ${(quota / 2 ** 30).toFixed(1)} GB allowed. `
-      + (persisted ? "The browser keeps these files." : "The browser may remove these files when the device runs out of space.");
-  });
 }
 
 async function saveSettings(form) {
@@ -600,7 +767,7 @@ function openActions(slug) {
   dialog.querySelector("h2").textContent = meta.title;
   dialog.querySelector('[data-action="pin"]').textContent = meta.pinned ? "Unpin" : "Pin";
   dialog.querySelector('[data-action="archive"]').textContent = meta.archived ? "Unarchive" : "Archive";
-  dialog.querySelector('[data-action="keep"]').textContent = app.kept.has(slug) ? "Download the latest files again" : "Keep offline";
+  dialog.querySelector('[data-action="keep"]').textContent = app.kept.has(slug) ? "Clear offline copy" : "Keep offline";
   dialog.querySelector('[data-action="copy-update"]').hidden = !meta.source?.update;
   dialog.showModal();
 }
@@ -610,7 +777,7 @@ function openEditor(slug) {
   app.menuSlug = slug;
   const form = document.querySelector("#edit-form");
   form.title.value = meta.title;
-  form.folder.value = meta.folder;
+  form.folder.value = meta.folder ?? "";
   form.tags.value = (meta.tags ?? []).join(", ");
   form.description.value = meta.description ?? "";
   document.querySelector("#edit").showModal();
@@ -620,7 +787,7 @@ document.addEventListener("click", async (event) => {
   const target = event.target.closest("[data-action]");
   if (!target) return;
   const action = target.dataset.action;
-  const slug = target.closest(".card")?.dataset.slug ?? app.menuSlug;
+  const slug = target.dataset.slug ?? target.closest(".card")?.dataset.slug ?? app.menuSlug;
   if (action === "menu") return openActions(slug);
   document.querySelector("#actions").close();
   const meta = app.metas.get(slug)?.meta;
@@ -628,6 +795,7 @@ document.addEventListener("click", async (event) => {
   else if (action === "edit") openEditor(slug);
   else if (action === "pin") organise(slug, {pinned: !meta.pinned});
   else if (action === "archive") organise(slug, {archived: !meta.archived});
+  else if (action === "keep" && app.kept.has(slug)) clearOffline([slug]);
   else if (action === "keep") keepOffline(slug, true).catch((error) => showToast(`Download stopped: ${error.message}`));
   else if (action === "copy-slug") navigator.clipboard.writeText(slug).then(() => showToast("Slug copied."));
   else if (action === "copy-update") navigator.clipboard.writeText(meta.source.update).then(() => showToast("Update command copied."));
@@ -643,13 +811,50 @@ document.addEventListener("click", async (event) => {
       await keepOffline(m.slug, true).catch((error) => showToast(`Download stopped: ${error.message}`));
     }
   }
+  else if (action === "clear-folder") {
+    const route = parseRoute();
+    clearOffline([...app.metas.values()].map((r) => r.meta)
+      .filter((m) => m.folder === route.value || m.folder?.startsWith(`${route.value}/`)).map((m) => m.slug));
+  }
+  else if (action === "clear-offline") clearOffline([slug]);
+  else if (action === "clear-group") {
+    clearOffline([...app.metas.values()].map((r) => r.meta)
+      .filter((m) => (m.folder ?? "").split("/")[0] === target.dataset.folder).map((m) => m.slug));
+  }
+  else if (action === "clear-older") {
+    // the files of no dashboard's latest version, nor of a version kept offline
+    const current = new Set();
+    for (const [other, record] of app.metas) {
+      for (const tree of new Set([record.tree, app.kept.get(other)?.tree].filter(Boolean))) {
+        for (const file of Object.values((await read("manifests", tree))?.files ?? {})) current.add(file.sha);
+      }
+    }
+    const cache = await caches.open(BLOB_CACHE);
+    for (const request of await cache.keys()) if (!current.has(request.url.slice(BLOB_KEY.length))) await cache.delete(request);
+    renderGallery();
+    refreshUsage();
+  }
+  else if (action === "clear-all") {
+    await caches.delete(BLOB_CACHE);
+    await clear("kept");
+    app.kept.clear();
+    showToast("Downloaded files removed from this device.");
+    renderGallery();
+    refreshUsage();
+  }
+  else if (action === "add-separator") editSeparator(target.dataset.block, null, "");
+  else if (action === "separator") {
+    const element = target.closest("[data-key]");
+    const item = blockItems(element.parentElement).find((other) => other?.id === element.dataset.key.slice(2));
+    editSeparator(element.parentElement.dataset.block, item.id, item.separator);
+  }
 });
 
 document.querySelector("#edit-form").addEventListener("submit", (event) => {
   const form = event.target;
   if (event.submitter?.value !== "save") return;
   organise(app.menuSlug, {title: form.title.value.trim() || app.metas.get(app.menuSlug).meta.title,
-                          folder: form.folder.value.trim().replace(/^\/+|\/+$/g, "") || "Unsorted",
+                          folder: form.folder.value.trim().replace(/^\/+|\/+$/g, ""),
                           tags: [...new Set(form.tags.value.split(",").map((t) => t.trim()).filter(Boolean))].sort(),
                           description: form.description.value.trim()});
 });
@@ -659,12 +864,16 @@ document.querySelector("#settings-form").addEventListener("submit", (event) => {
   saveSettings(event.target);
 });
 
-document.querySelector("#clear-files").addEventListener("click", async () => {
-  await caches.delete(BLOB_CACHE);
-  await clear("kept");
-  app.kept.clear();
-  renderSettings();
-  showToast("Downloaded files removed from this device.");
+document.querySelector("#separator-form").addEventListener("submit", (event) => {
+  const choice = event.submitter?.value;
+  const block = document.querySelector(`#gallery .arranged[data-block="${app.separatorEdit.block}"]`);
+  if ((choice !== "save" && choice !== "delete") || !block) return;
+  const id = app.separatorEdit.id;
+  const label = event.target.label.value.trim();
+  const items = blockItems(block);
+  saveLayout(block, id === null ? [...items, {separator: label, id: crypto.randomUUID().slice(0, 8)}]
+    : choice === "delete" ? items.filter((item) => item?.id !== id)
+    : items.map((item) => item?.id === id ? {...item, separator: label} : item));
 });
 
 document.querySelector("#forget").addEventListener("click", async () => {
@@ -680,7 +889,9 @@ document.querySelector("#forget").addEventListener("click", async () => {
 });
 
 document.querySelector("#keep").addEventListener("click", () => {
-  if (app.viewing) keepOffline(app.viewing.slug, true).catch((error) => showToast(`Download stopped: ${error.message}`));
+  if (!app.viewing) return;
+  if (app.kept.has(app.viewing.slug)) clearOffline([app.viewing.slug]);
+  else keepOffline(app.viewing.slug, true).catch((error) => showToast(`Download stopped: ${error.message}`));
 });
 document.querySelector("#versions").addEventListener("change", (event) => chooseVersion(event.target.value));
 document.querySelector("#fullscreen").addEventListener("click", () => document.querySelector("#frame").requestFullscreen?.());
@@ -693,6 +904,134 @@ document.querySelector("#gallery").addEventListener("error", (event) => {
   const image = event.target.closest(".thumb img");
   if (image) image.replaceWith(document.createRange().createContextualFragment(titleCard(app.metas.get(image.closest(".card").dataset.slug).meta)));
 }, true);
+
+// ---- arranging the main page ------------------------------------------------------------------------------------
+
+// the items of an arranged block as they are on the screen, in the form that hub.json's layout keeps them
+function blockItems(block) {
+  const separators = (app.hub.layout?.[block.dataset.container]?.[block.dataset.block] ?? []).filter((item) => item?.separator !== undefined);
+  return [...block.querySelectorAll(":scope > [data-key]")].map((element) => element.dataset.key.startsWith("s:")
+    ? separators.find((item) => item.id === element.dataset.key.slice(2)) : element.dataset.key.slice(2)).filter((item) => item !== undefined);
+}
+
+// Keep a block's new order in hub.json; it is sent with the other writes
+async function saveLayout(block, items) {
+  const container = block.dataset.container;
+  const layout = {...app.hub.layout, [container]: {...app.hub.layout?.[container], [block.dataset.block]: items}};
+  app.hub = {...app.hub, layout};
+  await write("state", "hub", app.hub);
+  await write("outbox", "hub.json", {patch: {layout}, message: "Organise the gallery"});
+  renderGallery();
+  renderStatus();
+  flushSoon();
+}
+
+function editSeparator(block, id, label) {
+  app.separatorEdit = {block, id};
+  const dialog = document.querySelector("#separator");
+  dialog.querySelector("form").label.value = label;
+  dialog.querySelector('button[value="delete"]').hidden = id === null;
+  dialog.showModal();
+}
+
+// A mouse drags a folder, a dashboard or a separator once it moves; a finger or a pen after a long press, so that
+// a swipe still scrolls the page. A dashboard dropped on a folder, or on a folder of the path above, moves into it.
+document.querySelector("#gallery").addEventListener("pointerdown", (event) => {
+  const item = event.target.closest(".arranged > [data-key]");
+  if (!item || event.button !== 0 || event.target.closest(".more")) return;
+  const [x, y, mouse] = [event.clientX, event.clientY, event.pointerType === "mouse"];
+  app.drag.press = {item, mouse, x, y, pointerId: event.pointerId, timer: mouse ? null : setTimeout(() => startDrag(x, y), 450)};
+});
+window.addEventListener("pointermove", (event) => {
+  const press = app.drag.press;
+  if (!press || event.pointerId !== press.pointerId) return;
+  if (app.drag.active) moveDrag(event.clientX, event.clientY);
+  else if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > (press.mouse ? 6 : 10)) {
+    if (press.mouse) startDrag(event.clientX, event.clientY);
+    else endDrag(false); // a finger that moves before the long press scrolls the page
+  }
+});
+window.addEventListener("pointerup", (event) => { if (event.pointerId === app.drag.press?.pointerId) endDrag(true); });
+window.addEventListener("pointercancel", (event) => { if (event.pointerId === app.drag.press?.pointerId) endDrag(false); });
+// while something is dragged, a finger moves it instead of scrolling; a long press opens no menu; and the click
+// that ends a drag opens nothing
+document.addEventListener("touchmove", (event) => { if (app.drag.active) event.preventDefault(); }, {passive: false});
+document.querySelector("#gallery").addEventListener("contextmenu", (event) => { if (app.drag.press) event.preventDefault(); });
+document.querySelector("#gallery").addEventListener("dragstart", (event) => event.preventDefault());
+document.querySelector("#gallery").addEventListener("click", (event) => {
+  if (performance.now() - app.drag.droppedAt < 400) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+}, true);
+
+function startDrag(x, y) {
+  const item = app.drag.press.item;
+  clearTimeout(app.drag.press.timer);
+  if (!item.isConnected) return endDrag(false); // the gallery was drawn again meanwhile
+  const box = item.getBoundingClientRect();
+  const ghost = item.cloneNode(true);
+  ghost.classList.add("drag-ghost");
+  Object.assign(ghost.style, {left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px`,
+                              transformOrigin: `${x - box.left}px ${y - box.top}px`});
+  document.body.append(ghost);
+  item.classList.add("drag-source");
+  app.drag.active = {item, ghost, block: item.parentElement, dx: x - box.left, dy: y - box.top, x, y, into: null,
+                     order: [...item.parentElement.children].map((element) => element.dataset.key).join("\n")};
+  navigator.vibrate?.(15);
+  scrollWhileDragging();
+}
+
+function moveDrag(x, y) {
+  const active = app.drag.active;
+  Object.assign(active, {x, y});
+  active.ghost.style.left = `${x - active.dx}px`;
+  active.ghost.style.top = `${y - active.dy}px`;
+  const under = document.elementFromPoint(x, y);
+  const into = active.item.dataset.key.startsWith("d:") ? under?.closest("#gallery [data-folder]") ?? null : null;
+  if (into !== active.into) {
+    active.into?.classList.remove("drop-into");
+    into?.classList.add("drop-into");
+    active.ghost.classList.toggle("over-folder", Boolean(into));
+    active.into = into;
+  }
+  // over another item of the same block, it takes that item's place
+  const target = into ? null : under?.closest("[data-key]");
+  if (!target || target === active.item || target.parentElement !== active.block) return;
+  const box = target.getBoundingClientRect();
+  const after = target.classList.contains("separator") ? y > box.top + box.height / 2 : x > box.left + box.width / 2;
+  target[after ? "after" : "before"](active.item);
+}
+
+// near the top or the bottom of the screen, the page scrolls under what is dragged
+function scrollWhileDragging() {
+  const active = app.drag.active;
+  if (!active) return;
+  const top = document.querySelector(".top").getBoundingClientRect().bottom;
+  const step = active.y < top + 60 ? -Math.ceil((top + 60 - active.y) / 6)
+    : active.y > innerHeight - 60 ? Math.ceil((active.y - innerHeight + 60) / 6) : 0;
+  if (step) {
+    scrollBy(0, step);
+    moveDrag(active.x, active.y);
+  }
+  requestAnimationFrame(scrollWhileDragging);
+}
+
+function endDrag(drop) {
+  const {press, active} = app.drag;
+  clearTimeout(press?.timer);
+  app.drag.press = null;
+  app.drag.active = null;
+  if (!active) return;
+  app.drag.droppedAt = performance.now();
+  active.ghost.remove();
+  active.item.classList.remove("drag-source");
+  active.into?.classList.remove("drop-into");
+  const order = [...active.block.children].map((element) => element.dataset.key).join("\n");
+  if (drop && active.into) organise(active.item.dataset.key.slice(2), {folder: active.into.dataset.folder});
+  else if (drop && order !== active.order) saveLayout(active.block, blockItems(active.block));
+  else renderGallery();
+}
 
 // ---- routing and start ----------------------------------------------------------------------------------------
 
@@ -707,7 +1046,10 @@ function route() {
   }
   if (current.view === "artifact") openViewer(current.slug, current.tree, current.path, current.params, false);
   else if (current.view === "settings") renderSettings();
-  else renderGallery();
+  else {
+    app.galleryHash = location.hash || "#/";
+    renderGallery();
+  }
 }
 
 app.settings = (await read("settings", "settings")) ?? null;
@@ -733,6 +1075,7 @@ window.addEventListener("hashchange", route);
 if (!app.settings && parseRoute().view !== "settings") location.hash = "#/settings";
 route();
 renderStatus();
+refreshUsage();
 await refresh();
 if (parseRoute().view === "artifact" && !app.viewing?.tree) route();
 setInterval(() => { if (document.visibilityState === "visible") refresh(); }, 60000);

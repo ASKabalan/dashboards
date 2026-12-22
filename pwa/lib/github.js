@@ -2,6 +2,7 @@
 // Files are cached by their git blob id, which changes with their content: a cached copy never goes stale.
 
 export const BLOB_CACHE = "hub-blobs";
+export const BLOB_KEY = "https://hub.invalid/blob/"; // followed by the git blob id, a file's key in BLOB_CACHE
 
 export class GitHubError extends Error {
   constructor(status, message, retryAt) {
@@ -37,7 +38,7 @@ export async function github(settings, path, {method = "GET", body, raw = false,
 // A file's content by its git blob id, from the device when it was fetched before.
 export async function blob(settings, sha) {
   const cache = await caches.open(BLOB_CACHE);
-  const key = `https://hub.invalid/blob/${sha}`;
+  const key = `${BLOB_KEY}${sha}`;
   const hit = await cache.match(key);
   if (hit) return hit;
   const response = await github(settings, `git/blobs/${sha}`, {raw: true});

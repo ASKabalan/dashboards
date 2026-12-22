@@ -63,7 +63,7 @@ def main():
 
     p = commands.add_parser("organize", help="move, rename, tag, pin or archive an artifact")
     p.add_argument("slug")
-    p.add_argument("--folder")
+    p.add_argument("--folder", help="nested with '/'; '' moves it to the top level")
     p.add_argument("--title")
     p.add_argument("--description")
     p.add_argument("--tag", action="append", dest="tags", help="replaces all tags (repeat for several)")

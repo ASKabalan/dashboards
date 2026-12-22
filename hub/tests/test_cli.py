@@ -109,6 +109,8 @@ def test_markdown_document_and_checks(hub_env):
     (tmp / "plot.png").write_bytes(b"png")
     document = run_dashboard(env, "publish", str(tmp / "notes.md"))
     assert document["slug"] == "transform-notes" and document["kind"] == "document"
+    assert document["folder"] == "" and json.loads((tmp / "clone" / "hub.json").read_text())["folders"] == [], \
+        "without a folder, an artifact goes to the top level, which is not a folder of hub.json"
     pulled = tmp / "pulled-document"
     run_dashboard(env, "pull", "transform-notes", str(pulled))
     page = (pulled / "index.html").read_text()

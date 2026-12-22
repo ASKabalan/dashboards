@@ -35,7 +35,7 @@
 
 <section id="viewer" hidden>
   <div class="bar">
-    <a class="icon" href="#/" aria-label="Back to the gallery">
+    <a class="icon" id="back" href="#/" aria-label="Back to the gallery">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </a>
     <strong id="viewer-title"></strong>
@@ -62,9 +62,8 @@
   </form>
   <div class="panel">
     <h2>This device</h2>
-    <p id="storage-usage"></p>
+    <p class="hint">What the downloaded files take, and Clear buttons to remove them: <a href="#/storage">Storage</a>.</p>
     <div class="row">
-      <button id="clear-files" type="button">Remove downloaded files</button>
       <button id="forget" type="button" class="danger">Forget the token and all files</button>
     </div>
   </div>
@@ -86,11 +85,19 @@
   <form id="edit-form" method="dialog">
     <h2>Rename, move or tag</h2>
     <label>Title<input name="title" required></label>
-    <label>Folder<input name="folder" list="folders" placeholder="Research/Spherical" autocomplete="off"></label>
+    <label>Folder<input name="folder" list="folders" placeholder="Research/Spherical, or empty for the top level" autocomplete="off"></label>
     <datalist id="folders"></datalist>
     <label>Tags, separated by commas<input name="tags" autocomplete="off"></label>
     <label>Description<textarea name="description" rows="3"></textarea></label>
     <div class="row"><button value="save" class="primary">Save</button><button value="cancel">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="separator" class="sheet">
+  <form id="separator-form" method="dialog">
+    <h2>Separator</h2>
+    <label>Name, shown on the left of the line<input name="label" autocomplete="off"></label>
+    <div class="row"><button value="save" class="primary">Save</button><button value="delete" class="danger">Delete</button><button value="cancel">Cancel</button></div>
   </form>
 </dialog>
 

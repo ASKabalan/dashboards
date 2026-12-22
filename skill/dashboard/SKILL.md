@@ -35,7 +35,7 @@ Run `dashboard list`.
    dashboard publish SOURCE --folder "FOLDER" --tag TAG --description "ONE SENTENCE"
    ```
    - `--slug SLUG` only when the user named one; otherwise it is made from the title.
-   - `--folder`: nested with `/`, e.g. `Research/Spherical`. Run `dashboard list` to see the folders in use. When you cannot tell, leave it out: the artifact goes to `Unsorted`.
+   - `--folder`: nested with `/`, e.g. `Research/Spherical`. Run `dashboard list` to see the folders in use. When you cannot tell, leave it out: the artifact goes to the top level.
    - When a skill made the artifact and can rebuild it, add `--source-skill SKILL --source-update "COMMAND"`, e.g. `--source-update "/code-diff update SLUG"`.
    - Add `--harness NAME --model MODEL` when you know them, e.g. `--harness opencode --model mistral/mistral-5-flash`.
 4. Read the JSON printed.

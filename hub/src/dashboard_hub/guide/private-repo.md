@@ -26,7 +26,7 @@ artifacts/<slug>/notes/                      annotations
 | `slug` | the folder's name |
 | `title`, `description` | shown in the gallery |
 | `kind` | `page`, `document`, `dashboard`, `code-diff`, `study-guide` or `media` |
-| `folder` | the gallery folder, nested with `/`, e.g. `Research/Spherical` |
+| `folder` | the gallery folder, nested with `/`, e.g. `Research/Spherical`; `""` for the top level |
 | `tags` | free tags |
 | `pinned`, `archived` | gallery flags |
 | `created`, `updated` | UTC times in ISO 8601; `updated` changes with the files only |
@@ -38,8 +38,15 @@ artifacts/<slug>/notes/                      annotations
 ## hub.json
 
 ```json
-{"version": 1, "title": "Dashboard", "folders": ["Research", "Research/Spherical", "Unsorted"]}
+{"version": 1, "title": "Dashboard", "folders": ["Research", "Research/Spherical"],
+ "layout": {"": {"folders": ["Research", {"separator": "Reviews", "id": "3f9a1c2e"}],
+                 "dashboards": ["compute-jobs"]}}}
 ```
+
+`layout` is written by the app when folders and dashboards are dragged into place. For each folder (`""` is the
+top level) it holds the order of the folders inside it and of its dashboards, with the separators placed among
+them. Folders and dashboards it does not list come first: folders by name, dashboards newest first. The tools
+keep `layout` as it is.
 
 ## Making one
 
