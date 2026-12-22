@@ -7,13 +7,16 @@ const ICONS = {
   more: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
   pin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3l6 6-3 1-4 4 1 5-2 2-4-4-5 5-1-1 5-5-4-4 2-2 5 1 4-4z"/></svg>',
   offline: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11m0 0l-4-4m4 4l4-4M5 19h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  moon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg>',
+  sun: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
 };
 const ID = /^[A-Za-z0-9._-]{1,128}$/;
 const darkQuery = matchMedia("(prefers-color-scheme: dark)");
 const relative = new Intl.RelativeTimeFormat(undefined, {numeric: "auto"});
 
 const app = {
-  settings: null,          // {repo, branch, token, login, name, theme}
+  settings: null,          // {repo, branch, token, login, name}
+  theme: null,             // "light" or "dark" once chosen with the button at the top right; null follows the device
   tree: null,              // {etag, commit, fetchedAt, entries: [{path, type, sha, size}]}
   hub: {title: "Dashboard", folders: []},
   metas: new Map(),        // slug -> {meta, sha, tree, pending}
@@ -32,13 +35,17 @@ function escapeHtml(text) {
 }
 
 function currentTheme() {
-  const choice = app.settings?.theme ?? "auto";
-  return choice === "auto" ? (darkQuery.matches ? "dark" : "light") : choice;
+  return app.theme ?? (darkQuery.matches ? "dark" : "light");
 }
 
 function applyTheme() {
   const theme = currentTheme();
   document.documentElement.dataset.theme = theme;
+  for (const button of document.querySelectorAll('[data-action="theme"]')) {
+    button.innerHTML = theme === "dark" ? ICONS.sun : ICONS.moon;
+    button.title = theme === "dark" ? "Switch to the light theme" : "Switch to the dark theme";
+    button.setAttribute("aria-label", button.title);
+  }
   document.querySelector("#frame").contentWindow?.postMessage({hub: 1, event: "theme", theme}, location.origin);
 }
 
@@ -533,7 +540,6 @@ function renderSettings() {
   form.token.placeholder = app.settings?.token ? "Saved on this device; type a new one to replace it" : "github_pat_…";
   form.token.required = !app.settings?.token;
   form.name.value = app.settings?.name ?? "";
-  form.theme.value = app.settings?.theme ?? "auto";
   navigator.storage?.estimate?.().then(async ({usage, quota}) => {
     const persisted = await navigator.storage.persisted?.();
     document.querySelector("#storage-usage").textContent = `${(usage / 2 ** 20).toFixed(1)} MB used of ${(quota / 2 ** 30).toFixed(1)} GB allowed. `
@@ -545,7 +551,7 @@ async function saveSettings(form) {
   const result = document.querySelector("#settings-result");
   const values = Object.fromEntries(new FormData(form));
   const candidate = {repo: values.repo.trim(), branch: values.branch.trim() || "main", token: values.token.trim() || app.settings?.token,
-                     name: values.name.trim(), theme: values.theme, login: app.settings?.login};
+                     name: values.name.trim(), login: app.settings?.login};
   result.textContent = "Checking the repository…";
   try {
     await github(candidate, `branches/${encodeURIComponent(candidate.branch)}`);
@@ -564,7 +570,6 @@ async function saveSettings(form) {
   }
   app.settings = candidate;
   await write("settings", "settings", candidate);
-  applyTheme();
   result.textContent = "Saved.";
   location.hash = "#/";
   await refresh();
@@ -610,6 +615,12 @@ document.addEventListener("click", async (event) => {
   else if (action === "keep") keepOffline(slug, true).catch((error) => showToast(`Download stopped: ${error.message}`));
   else if (action === "copy-slug") navigator.clipboard.writeText(slug).then(() => showToast("Slug copied."));
   else if (action === "copy-update") navigator.clipboard.writeText(meta.source.update).then(() => showToast("Update command copied."));
+  else if (action === "theme") {
+    app.theme = currentTheme() === "dark" ? "light" : "dark";
+    await write("settings", "theme", app.theme);
+    applyTheme();
+    renderGallery();
+  }
   else if (action === "keep-folder") {
     const route = parseRoute();
     for (const m of [...app.metas.values()].map((r) => r.meta).filter((m) => !m.archived && (m.folder === route.value || m.folder?.startsWith(`${route.value}/`)))) {
@@ -641,7 +652,8 @@ document.querySelector("#clear-files").addEventListener("click", async () => {
 });
 
 document.querySelector("#forget").addEventListener("click", async () => {
-  for (const store of ["settings", "state", "meta", "manifests", "docs", "outbox", "kept"]) await clear(store);
+  await remove("settings", "settings");
+  for (const store of ["state", "meta", "manifests", "docs", "outbox", "kept"]) await clear(store);
   await caches.delete(BLOB_CACHE);
   Object.assign(app, {settings: null, tree: null, error: null, syncedAt: null});
   app.metas.clear();
@@ -683,6 +695,7 @@ function route() {
 }
 
 app.settings = (await read("settings", "settings")) ?? null;
+app.theme = (await read("settings", "theme")) ?? null;
 app.tree = (await read("state", "tree")) ?? null;
 app.hub = (await read("state", "hub")) ?? app.hub;
 for (const [slug, record] of await entries("meta")) app.metas.set(slug, record);

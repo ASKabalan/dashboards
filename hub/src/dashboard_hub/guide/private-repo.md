@@ -45,5 +45,5 @@ artifacts/<slug>/notes/                      annotations
 1. Create an empty private repository, e.g. `gh repo create OWNER/my-dashboard --private`.
 2. Install the tools: `uv tool install "git+https://github.com/ASKabalan/dashboards#subdirectory=hub"`.
 3. Run `dashboard init --repo OWNER/my-dashboard`. It makes the first commit (this README and `hub.json`) and records the repository in `~/.config/dashboard/config.json`.
-4. Open the app, then Settings. Give the repository and a fine-grained token made at github.com/settings/personal-access-tokens: Repository access "Only select repositories" with this repository only, and the Contents permission set to "Read and write".
+4. Open the app, then Settings. Give the repository and a fine-grained token made at [github.com/settings/personal-access-tokens](https://github.com/settings/personal-access-tokens): Repository access "Only select repositories" with this repository only, and the Contents permission set to "Read and write".
 5. Optional: register the MCP server with your agent: the command is `dashboard-mcp`, over stdio.

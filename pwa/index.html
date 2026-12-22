@@ -25,6 +25,7 @@
   <a class="icon" href="#/settings" aria-label="Settings">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
   </a>
+  <button class="icon" type="button" data-action="theme" aria-label="Switch the theme"></button>
 </header>
 
 <div class="layout">
@@ -43,6 +44,7 @@
     <button class="icon" id="fullscreen" type="button" aria-label="Full screen">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
     </button>
+    <button class="icon" type="button" data-action="theme" aria-label="Switch the theme"></button>
   </div>
   <iframe id="frame" title="Artifact" allow="fullscreen; clipboard-write" allowfullscreen></iframe>
 </section>
@@ -53,11 +55,8 @@
     <label>Repository<input name="repo" placeholder="OWNER/my-dashboard" required pattern="[^/\s]+/[^/\s]+" autocomplete="off" spellcheck="false"></label>
     <label>Branch<input name="branch" value="main" required autocomplete="off" spellcheck="false"></label>
     <label>Token<input name="token" type="password" autocomplete="off" spellcheck="false"></label>
-    <p class="hint">Make a fine-grained token at github.com/settings/personal-access-tokens: Repository access "Only select repositories" with this repository, and the Contents permission set to "Read and write". It stays on this device.</p>
+    <p class="hint">Make a fine-grained token at <a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener noreferrer">github.com/settings/personal-access-tokens</a>: Repository access "Only select repositories" with this repository, and the Contents permission set to "Read and write". It stays on this device.</p>
     <label>Your name<input name="name" autocomplete="name"></label>
-    <label>Theme
-      <select name="theme"><option value="auto">Same as the device</option><option value="light">Light</option><option value="dark">Dark</option></select>
-    </label>
     <div class="row"><button type="submit" class="primary">Save and sync</button><a href="#/">Back</a></div>
     <p id="settings-result" role="status"></p>
   </form>

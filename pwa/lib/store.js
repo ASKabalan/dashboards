@@ -1,5 +1,5 @@
 // IndexedDB stores of the hub app, shared by the app and its service worker.
-//   settings   "settings" -> {repo, branch, token, login, name, theme}
+//   settings   "settings" -> {repo, branch, token, login, name}; "theme" -> "light" or "dark", once chosen
 //   state      "tree" -> the repository's file list; "hub" -> hub.json
 //   meta       slug -> {meta (artifact.json), sha, tree (the artifact folder's git tree id)}
 //   manifests  tree id -> {files: {path: {sha, size}}}, paths relative to the artifact folder

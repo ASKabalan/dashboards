@@ -48,6 +48,7 @@ async function serveArtifactFile(request, local, scope) {
   const path = asked === "" || asked.endsWith("/") ? `${asked}index.html` : asked;
   try {
     const settings = await read("settings", "settings");
+    const theme = await read("settings", "theme");
     let manifest = await read("manifests", tree);
     if (!manifest) {
       const listing = await (await github(settings, `git/trees/${tree}?recursive=1`)).json();
@@ -64,7 +65,7 @@ async function serveArtifactFile(request, local, scope) {
     if (extension === "html" || extension === "htm") {
       const meta = manifest.files["artifact.json"]
         ? JSON.parse(await (await blob(settings, manifest.files["artifact.json"].sha)).text()) : {};
-      const attributes = {slug, title: meta.title ?? slug, tree, path, theme: settings?.theme ?? "auto", shell: scope.href};
+      const attributes = {slug, title: meta.title ?? slug, tree, path, theme: theme ?? "auto", shell: scope.href};
       const data = Object.entries(attributes).map(([k, v]) => ` data-${k}="${String(v).replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"`).join("");
       const tags = `<link rel="stylesheet" href="${scope.href}runtime/tokens.css"><script src="${scope.href}runtime/hub.js"${data}></script>`
         + ((meta.runtime ?? []).includes("dash") ? `<script src="${scope.href}runtime/dash.js"></script>` : "");
