@@ -135,8 +135,9 @@ def check_artifact_files(stage):
                 warnings.append(f"{page.relative_to(stage)} loads {url} by an absolute path, which points outside "
                                 f"the artifact in the hub: use a path relative to the page")
             elif not url.startswith(("data:", "blob:", "#", "mailto:", "javascript:")):
-                target = (page.parent / urllib.parse.unquote(html.unescape(url).split("#")[0].split("?")[0])).resolve()
-                if not target.exists():
+                path = urllib.parse.unquote(html.unescape(url).split("#")[0].split("?")[0])
+                # a part that index.html fetches and inserts into itself loads files by paths from the top
+                if not (page.parent / path).resolve().exists() and not (stage / path).resolve().exists():
                     errors.append(f"{page.relative_to(stage)} loads {url}, which is not in the folder")
     return errors, warnings, len(files), total
 
