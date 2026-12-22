@@ -80,9 +80,9 @@ Pages keep data as JSON documents in collections, e.g. the `comments` of a code-
 
 ## 5. Read and answer comments
 
-The user comments on an artifact in the app, on a passage of a page or on the whole page. A page's own comments (e.g. a code-diff page's `comments` collection) are page data: section 4.
+The user comments on an artifact in the app, on an element of a page: a paragraph, a figure, a chart or any other block. A page's own comments (e.g. a code-diff page's `comments` collection) are page data: section 4.
 
-1. `dashboard notes list SLUG` prints the open threads: `[{"id", "status", "anchor", "entries"}]`. `anchor.exact` is the passage commented on, in the page `anchor.path`; without `exact` the comment is on the whole page. `entries` are the comment and its replies, oldest first. `--status all` lists the resolved ones too.
+1. `dashboard notes list SLUG` prints the open threads: `[{"id", "status", "anchor", "entries"}]`. `anchor` is the element commented on, in the page `anchor.path`: `anchor.value` is its CSS selector, `anchor.text` the start of its text (empty for an image or a chart). `entries` are the comment and its replies, oldest first. `--status all` lists the resolved ones too.
 2. Do what the comment asks, usually by changing the page and publishing a new version (section 2).
 3. Answer in the thread with what you did:
    ```

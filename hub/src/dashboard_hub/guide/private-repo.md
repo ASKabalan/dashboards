@@ -57,8 +57,9 @@ The app writes one file per comment thread. Agents read them with `dashboard not
   "id": "20261222T150000-ab12cd",
   "status": "open",
   "created": "2026-12-22T15:00:00.000Z",
-  "anchor": {"type": "TextQuoteSelector", "exact": "the quoted passage", "prefix": "the words before ",
-             "suffix": " and after", "path": "index.html", "tree": "<git id of the artifact's folder>"},
+  "anchor": {"type": "CssSelector", "value": "body > main > section:nth-of-type(2) > p:nth-of-type(3)",
+             "text": "The start of the paragraph's text", "tag": "p",
+             "path": "index.html", "tree": "<git id of the artifact's folder>"},
   "entries": [
     {"id": "mjgk2a1x-4f2a9c", "author": "Wassim", "at": "2026-12-22T15:00:00.000Z", "text": "the comment"},
     {"id": "4be1c9d02a77", "author": "Claude Code", "at": "2026-12-22T15:20:00Z", "text": "a reply"}
@@ -66,7 +67,7 @@ The app writes one file per comment thread. Agents read them with `dashboard not
 }
 ```
 
-- `anchor` is a W3C Web Annotation Text Quote Selector (`exact`, `prefix`, `suffix`) on the page `path` of the artifact, in the text of its body (scripts and styles left out) with each run of white space as one space; or `{"type": "Page", "path": ..., "tree": ...}` for a comment on the whole page. `tree` is the version the comment was made on.
+- `anchor` is the element of the page `path` that the comment is on: a paragraph, a figure, a chart or any other block chosen in the app's comment mode. `value` is its CSS selector, a W3C Web Annotation CSS Selector (section 4.2.2 of the Web Annotation Data Model); `text` is the start of its text, at most 200 characters with each run of white space as one space (empty for an image or a chart); `tag` is its tag name. The app finds the element by its selector, or by its tag and text once the page has changed. `tree` is the version the comment was made on.
 - `status` is `open` or `resolved`. `entries` are the comment and its replies, oldest first. A reply adds an entry; the app merges entries by `id`, so a reply from the app and one from an agent made at the same time are both kept.
 
 ## Making one

@@ -62,17 +62,21 @@
       theme = message.theme;
       document.documentElement.dataset.theme = theme;
       for (const callback of themeListeners) callback(theme);
+    } else if (message.event === "comment-mode") {
+      setCommentMode(Boolean(message.on));
     } else if (message.event === "comments") {
       anchors = Array.isArray(message.anchors) ? message.anchors : [];
-      scheduleHighlights();
+      if (commentMode) locateTargets();
     } else if (message.event === "comment-focus") {
-      const passage = ranges.get(message.id);
-      if (passage) {
-        (passage.startContainer.parentElement ?? document.body).scrollIntoView({block: "center", behavior: "smooth"});
-        if (window.Highlight) {
-          CSS.highlights.set("hub-comment-focus", new Highlight(passage));
-          setTimeout(() => CSS.highlights.delete("hub-comment-focus"), 1600);
-        }
+      // a comment opened in the app: its element, outlined and brought into view
+      picked = targets.get(message.id) ?? null;
+      picked?.scrollIntoView({block: "start", behavior: "smooth"});
+      schedulePlacing();
+    } else if (message.event === "comment-pick") {
+      if (message.action === "wider" && picked && widerOf(picked)) pick(widerOf(picked));
+      if (message.action === "clear") {
+        picked = null;
+        schedulePlacing();
       }
     }
   });
@@ -139,146 +143,222 @@
     },
   };
 
-  // ---- comments: the passage selected for a new comment, and the highlights of the open threads' passages ----
-  // A passage is found by its text: the page's text with each run of white space as one space, the passage
-  // (exact) and the words before and after it (prefix, suffix), as the W3C Web Annotation Data Model's Text
-  // Quote Selector (section 4.2.4). Highlights use the CSS Custom Highlight API, which leaves the page's DOM alone.
-  let anchors = [];          // the open threads' passages on this page: [{id, exact, prefix, suffix}]
-  let ranges = new Map();    // thread id -> Range of its passage, where the page has it
-  let reported = null;       // the ids found, as last told to the app
-  let highlightTimer = null;
-  let selectionTimer = null;
-  const highlightStyle = document.createElement("style");
-  highlightStyle.textContent = "::highlight(hub-comment) { background-color: rgb(255 196 0 / .35); }"
-    + " ::highlight(hub-comment-focus) { background-color: rgb(255 140 0 / .6); }";
-  (document.head ?? document.documentElement).append(highlightStyle);
+  // ---- comments: comment mode, which the app's comment button turns on. A tap (or a click) on a paragraph, a
+  // figure, a chart or any other block of the page chooses it for a new comment, and each open comment has a marker
+  // on its element. An element is kept as a CSS selector (W3C Web Annotation Data Model, section 4.2.2) with the
+  // start of its text, to find it again once the page has changed. The outlines and markers are drawn in a layer of
+  // their own over the page: the page's elements are left as they are.
+  let commentMode = false;
+  let anchors = [];        // the comments on this page: [{id, value, text, tag, open, initial, title}]
+  let targets = new Map(); // comment id -> its element, where the page has it
+  let markers = new Map(); // comment id -> its marker, for the open comments whose element was found
+  let markersKey = null;   // the markers drawn, so that they are rebuilt only when they change
+  let reported = null;     // the ids found, as last told to the app
+  let picked = null;       // the element chosen for a new comment, or the element of the comment opened
+  let hovered = null;      // the element a click would choose, under a mouse
+  let placing = 0;         // the animation frame that places the outlines and markers
+  let locating = 0;        // the timer that finds the elements again after the page changed
 
-  // the page's visible text, and for each of its characters the text node and offset it comes from
-  function textIndex() {
-    const walker = document.createTreeWalker(document.body ?? document.documentElement, NodeFilter.SHOW_TEXT, {
-      acceptNode: (node) => node.parentElement?.closest("script, style, noscript, template, textarea")
-        ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
-    });
-    const nodes = [];
-    const starts = [];   // the text position where each node's characters start
-    const nodeOf = [];   // for each character: the index of its node
-    const offsetOf = []; // for each character: its offset in that node
-    const characters = [];
-    let blank = true;
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      starts.push(characters.length);
-      const value = node.nodeValue;
-      for (let i = 0; i < value.length; i += 1) {
-        const space = /\s/.test(value[i]);
-        if (space && blank) continue;
-        characters.push(space ? " " : value[i]);
-        nodeOf.push(nodes.length);
-        offsetOf.push(i);
-        blank = space;
-      }
-      nodes.push(node);
-    }
-    starts.push(characters.length);
-    return {text: characters.join(""), nodes, starts, nodeOf, offsetOf};
+  const layer = document.createElement("hub-comment-layer");
+  layer.style.cssText = "position: fixed; inset: 0; z-index: 2147483647; pointer-events: none; display: none;";
+  const shadow = layer.attachShadow({mode: "open"});
+  shadow.innerHTML = `<style>
+    .box { position: fixed; display: none; border-radius: 4px; pointer-events: none; }
+    .hover { outline: 2px dashed var(--hub-accent, #2c5d8f); outline-offset: 2px; }
+    .picked { outline: 3px solid var(--hub-accent, #2c5d8f); outline-offset: 2px; background: rgb(44 93 143 / .08); }
+    .marker { position: fixed; display: none; width: 30px; height: 30px; margin: 0; padding: 0; border: 2px solid #fff;
+              border-radius: 15px 15px 15px 3px; background: var(--hub-accent, #2c5d8f); color: var(--hub-accent-fg, #fff);
+              font: 600 14px/26px system-ui, sans-serif; text-align: center; cursor: pointer; pointer-events: auto;
+              box-shadow: 0 1px 5px rgb(0 0 0 / .35); }
+  </style><div class="box hover"></div><div class="box picked"></div>`;
+  const [hoverBox, pickedBox] = shadow.querySelectorAll(".box");
+
+  function setCommentMode(on) {
+    commentMode = on;
+    picked = null;
+    hovered = null;
+    // last in the document, over the page; put back if the page's scripts took it out
+    if (on && !layer.isConnected) document.documentElement.append(layer);
+    layer.style.display = on ? "block" : "none";
+    if (on) locateTargets();
   }
 
-  // the text position of a range's boundary point: the first character at or after it
-  function positionOf(index, container, offset) {
-    const k = container.nodeType === Node.TEXT_NODE ? index.nodes.indexOf(container) : -1;
-    if (k !== -1) {
-      let at = index.starts[k];
-      while (at < index.starts[k + 1] && index.offsetOf[at] < offset) at += 1;
-      return at;
-    }
-    const point = document.createRange();
-    point.setStart(container, offset);
-    let low = 0;
-    let high = index.nodes.length;
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      if (point.comparePoint(index.nodes[middle], 0) < 0) low = middle + 1;
-      else high = middle;
-    }
-    return index.starts[low];
+  // what a tap chooses: the paragraph, figure, chart, card or other block that holds what was tapped
+  function commentable(element) {
+    let node = element;
+    while (node.ownerSVGElement) node = node.ownerSVGElement; // a drawing, whole
+    node = node.closest(".katex-display") ?? node.closest(".katex")?.parentElement ?? node; // a formula, displayed or in its line
+    while (node.parentElement && node !== document.body && !node.matches("img, svg, canvas, video, audio, iframe, object, embed, .katex-display")
+           && ["inline", "contents"].includes(getComputedStyle(node).display)) node = node.parentElement;
+    return node === document.body || node === document.documentElement ? null : node;
   }
 
-  function applyHighlights() {
-    const index = textIndex();
-    ranges = new Map();
+  // Wider: the nearest element around it that is larger on screen (a wrapper of the same size would change nothing)
+  function widerOf(element) {
+    const box = element.getBoundingClientRect();
+    for (let node = element.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+      const around = node.getBoundingClientRect();
+      if (around.width > box.width + 1 || around.height > box.height + 1) return node;
+    }
+    return null;
+  }
+
+  // a CSS selector that finds the element again: from the nearest element with an id of its own, or from body
+  function selectorOf(element) {
+    const parts = [];
+    for (let node = element; node.parentElement && node !== document.body; node = node.parentElement) {
+      if (node.id && document.querySelectorAll(`#${CSS.escape(node.id)}`).length === 1) return [`#${CSS.escape(node.id)}`, ...parts].join(" > ");
+      const same = [...node.parentElement.children].filter((sibling) => sibling.localName === node.localName);
+      parts.unshift(same.length > 1 ? `${node.localName}:nth-of-type(${same.indexOf(node) + 1})` : node.localName);
+    }
+    return ["body", ...parts].join(" > ");
+  }
+
+  // its text as shown (blocks apart, hidden parts left out), each run of white space as one space
+  function textOf(element) {
+    return (element.innerText ?? element.textContent).replace(/\s+/g, " ").trim();
+  }
+
+  // an element chosen for a new comment: the app opens its comment box
+  function pick(element) {
+    picked = element;
+    hovered = null;
+    schedulePlacing();
+    // above the comment box, which covers the bottom of the page
+    const box = element.getBoundingClientRect();
+    if (box.top > innerHeight * 0.4 || box.bottom < 0) element.scrollIntoView({block: "start", behavior: "smooth"});
+    send("comment-picked", {anchor: {value: selectorOf(element), text: textOf(element).slice(0, 200), tag: element.localName},
+                            wider: Boolean(widerOf(element))});
+  }
+
+  // Each comment's element: by its selector while its text starts the same; else the element of its tag whose text
+  // starts so; else by its selector alone (its text was changed, as a comment may ask).
+  function locateTargets() {
+    targets = new Map();
     for (const anchor of anchors) {
-      const exact = String(anchor.exact ?? "").replace(/\s+/g, " ").trim();
-      const prefix = String(anchor.prefix ?? "");
-      const suffix = String(anchor.suffix ?? "");
-      // of the places that have the passage, the one whose text around it matches most of prefix and suffix
-      let best = -1;
-      let bestScore = -1;
-      for (let at = exact ? index.text.indexOf(exact) : -1; at !== -1; at = index.text.indexOf(exact, at + 1)) {
-        let score = 0;
-        while (score < prefix.length && index.text[at - 1 - score] === prefix[prefix.length - 1 - score]) score += 1;
-        for (let i = 0; i < suffix.length && index.text[at + exact.length + i] === suffix[i]; i += 1) score += 1;
-        if (score > bestScore) [best, bestScore] = [at, score];
+      let element = null;
+      try {
+        element = document.querySelector(String(anchor.value));
+      } catch {
+        element = null; // not a selector this browser reads
       }
-      if (best === -1) continue;
-      const last = best + exact.length - 1;
-      const passage = document.createRange();
-      passage.setStart(index.nodes[index.nodeOf[best]], index.offsetOf[best]);
-      passage.setEnd(index.nodes[index.nodeOf[last]], index.offsetOf[last] + 1);
-      ranges.set(anchor.id, passage);
+      const start = String(anchor.text ?? "").slice(0, 60);
+      if (start && !(element && textOf(element).startsWith(start)) && /^[a-z][a-z0-9-]*$/i.test(String(anchor.tag ?? ""))) {
+        const candidates = document.querySelectorAll(anchor.tag);
+        const same = candidates.length <= 5000 ? [...candidates].find((candidate) => textOf(candidate).startsWith(start)) : null;
+        element = same ?? element;
+      }
+      if (element) targets.set(anchor.id, element);
     }
-    if (window.Highlight) CSS.highlights.set("hub-comment", new Highlight(...ranges.values()));
-    const found = [...ranges.keys()].sort().join(" ");
+    const shown = anchors.filter((anchor) => anchor.open && targets.has(anchor.id));
+    const key = JSON.stringify(shown.map((anchor) => [anchor.id, anchor.initial, anchor.title]));
+    if (key !== markersKey) {
+      markersKey = key;
+      for (const marker of markers.values()) marker.remove();
+      markers = new Map(shown.map((anchor) => {
+        const marker = document.createElement("button");
+        marker.type = "button";
+        marker.className = "marker";
+        marker.dataset.thread = anchor.id;
+        marker.textContent = String(anchor.initial ?? "").slice(0, 2);
+        marker.title = String(anchor.title ?? "");
+        marker.setAttribute("aria-label", `Comment: ${marker.title}`);
+        shadow.append(marker);
+        return [anchor.id, marker];
+      }));
+    }
+    const found = [...targets.keys()].sort().join(" ");
     if (found !== reported) {
       reported = found;
-      send("anchored", {found: [...ranges.keys()]});
+      send("anchored", {found: [...targets.keys()]});
+    }
+    schedulePlacing();
+  }
+
+  function schedulePlacing() {
+    if (!placing) placing = requestAnimationFrame(place);
+  }
+
+  // The outlines on the chosen element and on the one under the mouse; the markers at the top right corner of their
+  // element, side by side when several comments share one, and hidden while their element is out of view.
+  function place() {
+    placing = 0;
+    if (!commentMode) return;
+    for (const [box, element] of [[hoverBox, hovered === picked ? null : hovered], [pickedBox, picked]]) {
+      const rect = element?.isConnected ? element.getBoundingClientRect() : null;
+      box.style.display = rect ? "block" : "none";
+      if (rect) Object.assign(box.style, {left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px`});
+    }
+    const ranks = new Map();
+    for (const [id, marker] of markers) {
+      const element = targets.get(id);
+      const rect = element?.isConnected ? element.getBoundingClientRect() : null;
+      const visible = rect && rect.bottom > 0 && rect.top < innerHeight && rect.right > 0 && rect.left < innerWidth;
+      marker.style.display = visible ? "block" : "none";
+      if (!visible) continue;
+      const rank = ranks.get(element) ?? 0;
+      ranks.set(element, rank + 1);
+      marker.style.left = `${Math.min(Math.max(rect.right - 18 - rank * 34, 4), innerWidth - 34)}px`;
+      marker.style.top = `${Math.min(Math.max(rect.top - 15, 4), innerHeight - 34)}px`;
     }
   }
 
-  // at most every 0.4 s, and again after the page last changed (pages that draw their text with scripts)
-  function scheduleHighlights() {
-    if (highlightTimer) return;
-    highlightTimer = setTimeout(() => {
-      highlightTimer = null;
-      applyHighlights();
-    }, 400);
+  // in comment mode the page's own handlers get no taps or clicks: a tap chooses, links do not open, and a long
+  // press opens no menu
+  for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "touchstart", "touchend", "dblclick", "auxclick", "contextmenu"]) {
+    window.addEventListener(type, (event) => {
+      if (!commentMode) return;
+      event.stopImmediatePropagation();
+      if (type === "contextmenu") event.preventDefault();
+    }, {capture: true, passive: type.startsWith("touch")});
   }
-  new MutationObserver(() => { if (anchors.length) scheduleHighlights(); })
-    .observe(document.documentElement, {childList: true, subtree: true, characterData: true});
 
-  // the passage selected, for a comment typed in the app
-  document.addEventListener("selectionchange", () => {
-    clearTimeout(selectionTimer);
-    selectionTimer = setTimeout(() => {
-      const selection = document.getSelection();
-      let quote = null;
-      if (selection?.rangeCount && !selection.isCollapsed) {
-        const range = selection.getRangeAt(0);
-        const index = textIndex();
-        let start = positionOf(index, range.startContainer, range.startOffset);
-        let end = positionOf(index, range.endContainer, range.endOffset);
-        while (start < end && index.text[start] === " ") start += 1;
-        while (end > start && index.text[end - 1] === " ") end -= 1;
-        if (end > start && end - start <= 4000) {
-          quote = {exact: index.text.slice(start, end), prefix: index.text.slice(Math.max(0, start - 32), start),
-                   suffix: index.text.slice(end, end + 32)};
-        }
-      }
-      // a selection that ends because the app around the page was touched stays the passage to comment on
-      if (quote || document.hasFocus()) send("selection", {quote});
-    }, 250);
-  });
+  window.addEventListener("click", (event) => {
+    if (!commentMode) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const marker = event.composedPath().find((node) => node instanceof Element && node.parentNode === shadow && node.classList.contains("marker"));
+    if (marker) {
+      picked = targets.get(marker.dataset.thread) ?? null;
+      schedulePlacing();
+      send("comment-open", {id: marker.dataset.thread});
+      return;
+    }
+    const element = event.target instanceof Element && event.target !== layer ? commentable(event.target) : null;
+    if (element) pick(element);
+  }, {capture: true});
 
-  // a highlighted passage tapped: its thread opens in the app
-  document.addEventListener("click", (event) => {
-    if (!ranges.size || !document.getSelection()?.isCollapsed) return;
-    const caret = document.caretPositionFromPoint?.(event.clientX, event.clientY);
-    const fallback = caret ? null : document.caretRangeFromPoint?.(event.clientX, event.clientY);
-    const [node, offset] = caret ? [caret.offsetNode, caret.offset] : fallback ? [fallback.startContainer, fallback.startOffset] : [null, 0];
-    if (!node) return;
-    for (const [id, passage] of ranges) {
-      if (passage.isPointInRange(node, offset)) {
-        send("comment-open", {id});
-        return;
-      }
+  // with a mouse, an outline shows what a click would choose
+  window.addEventListener("pointermove", (event) => {
+    if (!commentMode || event.pointerType !== "mouse") return;
+    const element = event.target instanceof Element && event.target !== layer ? commentable(event.target) : null;
+    if (element !== hovered) {
+      hovered = element;
+      schedulePlacing();
+    }
+  }, {capture: true, passive: true});
+  document.documentElement.addEventListener("mouseleave", () => {
+    if (hovered) {
+      hovered = null;
+      schedulePlacing();
     }
   });
+
+  window.addEventListener("keydown", (event) => {
+    if (commentMode && event.key === "Escape") send("comment-escape", {});
+  }, {capture: true});
+
+  // the outlines and markers follow their elements when the page scrolls, resizes or changes
+  window.addEventListener("scroll", () => { if (commentMode) schedulePlacing(); }, {capture: true, passive: true});
+  window.addEventListener("resize", () => { if (commentMode) schedulePlacing(); });
+  new MutationObserver(() => {
+    if (!commentMode) return;
+    schedulePlacing();
+    if (!locating) {
+      locating = setTimeout(() => {
+        locating = 0;
+        locateTargets();
+      }, 400);
+    }
+  }).observe(document.documentElement, {childList: true, subtree: true, characterData: true, attributes: true});
 }

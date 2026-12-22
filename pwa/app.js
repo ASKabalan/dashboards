@@ -37,9 +37,10 @@ const app = {
   folders: [],             // every folder, in the order of the main page, for the menus
   menuFolder: null,        // the folder whose menu is open
   notes: null,             // the open dashboard's comments: {slug, threads: Map id -> thread, found: ids the page found, or null}
-  notesOpen: false,        // the Comments panel is open
-  quote: null,             // the passage selected last in the open page, {exact, prefix, suffix}, or null
-  composing: null,         // the comment being typed: {quote}, null for one on the whole page
+  commenting: false,       // comment mode: a tap in the page chooses what to comment on (the comment button)
+  listOpen: false,         // the list of all comments is open
+  picked: null,            // what was chosen in the page for a new comment: {anchor: {value, text, tag}, wider}
+  thread: null,            // the id of the comment shown in the comment box
 };
 
 function escapeHtml(text) {
@@ -614,9 +615,8 @@ function openViewer(slug, tree, path, params, reload) {
   app.viewing = {slug, tree: shownTree, latest: !tree, path: entry, params, subscriptions: same ? before.subscriptions : new Set(),
                  page: same ? before.page : null};
   if (before?.slug !== slug) {
-    app.quote = null;
-    app.composing = null;
-    document.querySelector("#comment-form").hidden = true;
+    Object.assign(app, {commenting: false, listOpen: false, picked: null, thread: null});
+    document.querySelector("#comment-new").reset();
   }
   // the page reads its params from its own address as it starts (dash.params)
   const query = new URLSearchParams(params ?? {}).toString();
@@ -678,7 +678,11 @@ async function answerPage(message) {
   const viewing = app.viewing;
   if (message.op === "hello") {
     const login = app.settings?.login ?? app.settings?.repo.split("/")[0] ?? "me";
+    // a page loaded in the frame: comment mode as it is in the app, and the comments on this page
     viewing.page = typeof message.path === "string" ? message.path : viewing.path;
+    app.picked = null;
+    renderComments();
+    document.querySelector("#frame").contentWindow.postMessage({hub: 1, event: "comment-mode", on: app.commenting}, location.origin);
     sendAnchors();
     return {user: {id: login, name: app.settings?.name || login}, params: viewing.params, theme: currentTheme()};
   }
@@ -699,10 +703,28 @@ async function answerPage(message) {
     renderStatus();
     return null;
   }
-  if (message.op === "selection") {
-    const quote = message.quote;
-    app.quote = typeof quote?.exact === "string" && quote.exact.length <= 4000
-      ? {exact: quote.exact, prefix: String(quote.prefix ?? "").slice(-64), suffix: String(quote.suffix ?? "").slice(0, 64)} : null;
+  if (message.op === "comment-picked") {
+    // an element tapped in comment mode: the comment box opens on it
+    const anchor = message.anchor;
+    if (!app.commenting || typeof anchor?.value !== "string") return null;
+    app.picked = {anchor: {value: anchor.value.slice(0, 2000), text: String(anchor.text ?? "").slice(0, 200), tag: String(anchor.tag ?? "").slice(0, 40)},
+                  wider: Boolean(message.wider)};
+    app.thread = null;
+    renderComments();
+    document.querySelector("#comment-new").text.focus();
+    return null;
+  }
+  if (message.op === "comment-open") {
+    // a comment's marker tapped: the comment and its replies in the comment box
+    if (!app.commenting || !app.notes?.threads.has(message.id)) return null;
+    app.thread = message.id;
+    app.picked = null;
+    renderComments();
+    return null;
+  }
+  if (message.op === "comment-escape") {
+    if (app.picked || app.thread) closeCommentBox();
+    else setCommenting(false);
     return null;
   }
   if (message.op === "anchored") {
@@ -710,17 +732,6 @@ async function answerPage(message) {
       app.notes.found = new Set(message.found);
       renderComments();
     }
-    return null;
-  }
-  if (message.op === "comment-open") {
-    // a highlighted passage tapped in the page: its thread, in the panel
-    app.notesOpen = true;
-    renderComments();
-    const card = document.querySelector(`#comment-list .thread[data-thread="${CSS.escape(String(message.id))}"]`);
-    card?.closest("details")?.setAttribute("open", "");
-    card?.scrollIntoView({block: "nearest"});
-    card?.classList.add("flash");
-    setTimeout(() => card?.classList.remove("flash"), 1600);
     return null;
   }
   if (!ID.test(message.collection ?? "") || (message.doc !== undefined && !ID.test(message.doc))) {
@@ -761,10 +772,12 @@ window.addEventListener("message", async (event) => {
 });
 
 // ---- comments -------------------------------------------------------------------------------------------------
-// One thread per file, artifacts/<slug>/notes/<id>.json: {id, status, created, anchor, entries}, anchor being a
-// W3C Web Annotation Text Quote Selector {exact, prefix, suffix} with the page's path and tree, or {type: "Page"}.
+// One thread per file, artifacts/<slug>/notes/<id>.json: {id, status, created, anchor, entries}. The anchor is the
+// element commented on: a W3C Web Annotation CSS Selector {type: "CssSelector", value} with the start of the
+// element's text and its tag, and the page's path and tree. In comment mode (the comment button) a tap in the page
+// chooses an element (runtime/hub.js), and the comment box opens docked at the bottom of the page view.
 
-// The open dashboard's comment threads, shown in the panel, counted on its button and highlighted in the page
+// The open dashboard's comment threads: counted on the comment button, listed, and marked in the page
 async function loadThreads() {
   const viewing = app.viewing;
   if (!viewing) return;
@@ -814,17 +827,59 @@ function newEntry(text) {
           at: new Date().toISOString(), text};
 }
 
-// The open threads' passages on the page shown, for the page to highlight (runtime/hub.js)
+// The comments on the page shown, for the page to find their elements and mark the open ones (runtime/hub.js)
 function sendAnchors() {
   const viewing = app.viewing;
   if (!viewing?.page || app.notes?.slug !== viewing.slug) return;
   const anchors = [...app.notes.threads.values()]
-    .filter((t) => t.status !== "resolved" && t.anchor?.type === "TextQuoteSelector" && t.anchor.path === viewing.page)
-    .map((t) => ({id: t.id, exact: t.anchor.exact, prefix: t.anchor.prefix ?? "", suffix: t.anchor.suffix ?? ""}));
+    .filter((t) => t.anchor?.type === "CssSelector" && t.anchor.path === viewing.page)
+    .map((t) => ({id: t.id, value: t.anchor.value, text: t.anchor.text ?? "", tag: t.anchor.tag ?? "", open: t.status !== "resolved",
+                  initial: String(t.entries?.[0]?.author ?? "?").trim().charAt(0).toUpperCase(),
+                  title: `${t.entries?.[0]?.author ?? ""}: ${t.entries?.[0]?.text ?? ""}`.slice(0, 200)}));
   document.querySelector("#frame").contentWindow.postMessage({hub: 1, event: "comments", anchors}, location.origin);
 }
 
-// The comments button's count, and the Comments panel: the open threads, then the resolved ones, folded
+// Comment mode on or off: in the page, a tap chooses what to comment on, and the comments' markers show
+function setCommenting(on) {
+  Object.assign(app, {commenting: on, picked: null, thread: null, listOpen: on && app.listOpen});
+  document.querySelector("#frame").contentWindow.postMessage({hub: 1, event: "comment-mode", on}, location.origin);
+  renderComments();
+}
+
+// The comment box closed: the element chosen in the page is let go
+function closeCommentBox() {
+  app.picked = null;
+  app.thread = null;
+  document.querySelector("#frame").contentWindow.postMessage({hub: 1, event: "comment-pick", action: "clear"}, location.origin);
+  renderComments();
+}
+
+// What a comment is on, in words: the start of its element's text, or the kind of element
+function describeTarget(anchor) {
+  const text = String(anchor?.text ?? "");
+  if (text) return `“${text.length > 100 ? `${text.slice(0, 100)}…` : text}”`;
+  return {img: "An image", svg: "A drawing", canvas: "A canvas", video: "A video", figure: "A figure", table: "A table"}[anchor?.tag]
+    ?? (anchor?.tag ? `A ${anchor.tag} element` : "The page");
+}
+
+// where a comment is, when not on an element of the page shown
+function placeOfComment(thread) {
+  const viewing = app.viewing;
+  if (thread.anchor?.path && viewing?.page && thread.anchor.path !== viewing.page) return ` (on ${thread.anchor.path})`;
+  return thread.status !== "resolved" && app.notes?.found && !app.notes.found.has(thread.id) ? " (not found on the page)" : "";
+}
+
+// a comment in the list of all comments: what it is on, its first words, its replies
+function commentRow(thread) {
+  const first = thread.entries?.[0];
+  const replies = (thread.entries?.length ?? 1) - 1;
+  return `<button type="button" class="comment-row" data-action="comment-show" data-thread="${escapeHtml(thread.id)}">`
+    + `<span class="comment-target">${escapeHtml(describeTarget(thread.anchor) + placeOfComment(thread))}</span>`
+    + `<span class="text"><strong>${escapeHtml(first?.author ?? "")}</strong> ${escapeHtml(first?.text ?? "")}</span>`
+    + `<span class="entry-head">${escapeHtml(whenText(first?.at))}${replies ? ` · ${replies} ${replies === 1 ? "reply" : "replies"}` : ""}</span></button>`;
+}
+
+// The comment button and its count, the comment-mode bar, the comment box and the list of all comments
 function renderComments() {
   const viewing = app.viewing;
   const threads = app.notes && app.notes.slug === viewing?.slug
@@ -832,45 +887,36 @@ function renderComments() {
   const open = threads.filter((t) => t.status !== "resolved");
   const resolved = threads.filter((t) => t.status === "resolved");
   const button = document.querySelector("#comments-button");
-  button.setAttribute("aria-pressed", String(app.notesOpen));
+  button.setAttribute("aria-pressed", String(app.commenting));
+  button.setAttribute("aria-label", app.commenting ? "Done commenting" : open.length ? `Comment (${open.length} open)` : "Comment");
   button.querySelector(".badge").textContent = String(open.length);
   button.querySelector(".badge").hidden = !open.length;
-  document.querySelector("#comments").hidden = !app.notesOpen;
-  if (!app.notesOpen || !viewing) return;
-  const list = document.querySelector("#comment-list");
-  // a reply being typed, and whether the resolved threads are unfolded, survive the redraw
-  const drafts = new Map([...list.querySelectorAll(".reply")].map((form) => [form.dataset.thread, form.text.value]));
-  const typing = document.activeElement?.closest?.("#comment-list .reply")?.dataset.thread;
+  document.querySelector("#comment-bar").hidden = !app.commenting;
+  document.querySelector("#comment-bar [data-action='comment-list']").textContent = `All comments (${threads.length})`;
+  // the comment box: a new comment on the element chosen, or a comment with its replies
+  const shown = app.thread ? app.notes?.threads.get(app.thread) : null;
+  document.querySelector("#comment-card").hidden = !app.commenting || !(app.picked || shown);
+  const form = document.querySelector("#comment-new");
+  form.hidden = !app.picked;
+  if (app.picked) {
+    form.querySelector(".comment-target").textContent = describeTarget(app.picked.anchor);
+    form.querySelector("[data-action='comment-wider']").hidden = !app.picked.wider;
+  }
+  const thread = document.querySelector("#comment-thread");
+  thread.hidden = !shown;
+  if (shown) {
+    thread.querySelector(".comment-target").textContent = describeTarget(shown.anchor) + placeOfComment(shown);
+    thread.querySelector(".entries").innerHTML = (shown.entries ?? []).map((e) => `<div class="entry"><div class="entry-head"><strong>${escapeHtml(e.author)}</strong>`
+      + ` · ${escapeHtml(whenText(e.at))}</div><p>${escapeHtml(e.text)}</p></div>`).join("");
+    thread.querySelector("[data-action='comment-status']").textContent = shown.status === "resolved" ? "Reopen" : "Resolve";
+  }
+  // the list: the open comments, then the resolved ones, folded
+  const list = document.querySelector("#comments");
+  list.hidden = !app.commenting || !app.listOpen;
+  if (list.hidden) return;
   const unfolded = list.querySelector("details")?.open;
-  const cards = new Map(threads.map((t) => {
-    const passage = t.anchor?.type === "TextQuoteSelector";
-    const missing = passage && t.anchor.path === viewing.page && t.status !== "resolved" && app.notes.found && !app.notes.found.has(t.id);
-    const id = escapeHtml(t.id);
-    return [t.id, `<article class="thread" data-thread="${id}">`
-      + (viewing.page && t.anchor?.path && t.anchor.path !== viewing.page ? `<div class="entry-head">On ${escapeHtml(t.anchor.path)}</div>` : "")
-      + (passage ? `<button type="button" class="thread-anchor${missing ? " missing" : ""}" data-action="comment-focus" data-thread="${id}">${escapeHtml(t.anchor.exact)}</button>`
-        : '<p class="thread-anchor">Whole page</p>')
-      + (t.entries ?? []).map((e) => `<div class="entry"><div class="entry-head"><strong>${escapeHtml(e.author)}</strong> · ${escapeHtml(whenText(e.at))}</div>`
-        + `<p>${escapeHtml(e.text)}</p></div>`).join("")
-      + `<form class="reply" data-thread="${id}"><textarea name="text" rows="1" placeholder="Reply" aria-label="Reply" required></textarea>`
-      + '<button type="submit">Send</button></form>'
-      + `<div class="row"><button type="button" data-action="comment-status" data-thread="${id}">${t.status === "resolved" ? "Reopen" : "Resolve"}</button></div>`
-      + "</article>"];
-  }));
-  list.innerHTML = (open.length ? open.map((t) => cards.get(t.id)).join("")
-    : '<p class="hint">No open comments. Select a passage of the page, or nothing for the whole page, then tap Type.</p>')
-    + (resolved.length ? `<details${unfolded ? " open" : ""}><summary>Resolved (${resolved.length})</summary>${resolved.map((t) => cards.get(t.id)).join("")}</details>` : "");
-  for (const form of list.querySelectorAll(".reply")) form.text.value = drafts.get(form.dataset.thread) ?? "";
-  if (typing) list.querySelector(`.reply[data-thread="${CSS.escape(typing)}"] textarea`)?.focus();
-}
-
-// What the comment being typed is on: the passage selected in the page, or the whole page
-function renderCommentQuote() {
-  const quote = app.composing?.quote;
-  document.querySelector("#comment-quote").innerHTML = quote
-    ? `On “${escapeHtml(quote.exact.length > 200 ? `${quote.exact.slice(0, 200)}…` : quote.exact)}” `
-      + '<button type="button" class="link" data-action="comment-whole-page">the whole page instead</button>'
-    : "On the whole page";
+  document.querySelector("#comment-list").innerHTML = (open.length ? open.map(commentRow).join("") : '<p class="hint">No open comments.</p>')
+    + (resolved.length ? `<details${unfolded ? " open" : ""}><summary>Resolved (${resolved.length})</summary>${resolved.map(commentRow).join("")}</details>` : "");
 }
 
 // ---- settings -----------------------------------------------------------------------------------------------
@@ -1018,37 +1064,26 @@ document.addEventListener("click", async (event) => {
   else if (action === "keep") keepOffline(slug, true).catch((error) => showToast(`Download stopped: ${error.message}`));
   else if (action === "copy-slug") navigator.clipboard.writeText(slug).then(() => showToast("Slug copied."));
   else if (action === "copy-update") navigator.clipboard.writeText(meta.source.update).then(() => showToast("Update command copied."));
-  else if (action === "comments") {
-    app.notesOpen = !app.notesOpen;
+  else if (action === "comments") setCommenting(!app.commenting);
+  else if (action === "comment-list") {
+    app.listOpen = !app.listOpen;
     renderComments();
   }
-  else if (action === "comment-type") {
-    // on the passage selected in the page, if any
-    app.composing = {quote: app.quote};
-    renderCommentQuote();
-    const form = document.querySelector("#comment-form");
-    form.hidden = false;
-    form.text.focus();
+  else if (action === "comment-show") {
+    // a comment chosen in the list: its element shown in the page, the comment in the comment box
+    app.thread = target.dataset.thread;
+    app.picked = null;
+    document.querySelector("#frame").contentWindow.postMessage({hub: 1, event: "comment-focus", id: app.thread}, location.origin);
+    if (matchMedia("(max-width: 760px)").matches) app.listOpen = false; // on a phone the list covers the page
+    renderComments();
   }
-  else if (action === "comment-whole-page") {
-    app.composing = {quote: null};
-    renderCommentQuote();
+  else if (action === "comment-wider") {
+    document.querySelector("#frame").contentWindow.postMessage({hub: 1, event: "comment-pick", action: "wider"}, location.origin);
   }
-  else if (action === "comment-cancel") {
-    app.composing = null;
-    document.querySelector("#comment-form").hidden = true;
-  }
-  else if (action === "comment-focus") {
-    document.querySelector("#frame").contentWindow.postMessage({hub: 1, event: "comment-focus", id: target.dataset.thread}, location.origin);
-    if (matchMedia("(max-width: 760px)").matches) {
-      app.notesOpen = false; // on a phone the panel covers the page
-      renderComments();
-    }
-  }
+  else if (action === "comment-close") closeCommentBox();
   else if (action === "comment-status") {
-    const status = app.notes.threads.get(target.dataset.thread).status === "resolved" ? "open" : "resolved";
-    saveThread(app.viewing.slug, {id: target.dataset.thread, status},
-               `Comment ${app.viewing.slug}: ${status === "open" ? "reopen" : "resolve"} ${target.dataset.thread}`);
+    const status = app.notes.threads.get(app.thread).status === "resolved" ? "open" : "resolved";
+    saveThread(app.viewing.slug, {id: app.thread, status}, `Comment ${app.viewing.slug}: ${status === "open" ? "reopen" : "resolve"} ${app.thread}`);
   }
   else if (action === "theme") {
     app.theme = currentTheme() === "dark" ? "light" : "dark";
@@ -1176,30 +1211,35 @@ document.querySelector("#forget").addEventListener("click", async () => {
   showToast("The token and every downloaded file were removed from this device.");
 });
 
-document.querySelector("#comment-form").addEventListener("submit", (event) => {
+document.querySelector("#comment-new").addEventListener("submit", (event) => {
   event.preventDefault();
   const form = event.target;
   const viewing = app.viewing;
   const text = form.text.value.trim();
-  if (!viewing || !text) return;
+  if (!viewing || !app.picked || !text) return;
   const at = new Date().toISOString();
-  const place = {path: viewing.page ?? viewing.path, tree: viewing.tree};
-  const quote = app.composing?.quote;
   const thread = {id: `${at.replace(/[-:]/g, "").slice(0, 15)}-${crypto.randomUUID().slice(0, 6)}`, status: "open", created: at,
-                  anchor: quote ? {type: "TextQuoteSelector", ...quote, ...place} : {type: "Page", ...place}, entries: [newEntry(text)]};
-  form.text.value = "";
-  form.hidden = true;
-  app.composing = null;
+                  anchor: {type: "CssSelector", ...app.picked.anchor, path: viewing.page ?? viewing.path, tree: viewing.tree},
+                  entries: [newEntry(text)]};
+  form.reset();
+  closeCommentBox();
   saveThread(viewing.slug, thread, `Comment ${viewing.slug}: ${text.split("\n")[0].slice(0, 60)}`);
 });
 
-document.querySelector("#comment-list").addEventListener("submit", (event) => {
+document.querySelector("#comment-reply").addEventListener("submit", (event) => {
   event.preventDefault();
   const form = event.target;
   const text = form.text.value.trim();
-  if (!app.viewing || !text) return;
-  form.text.value = "";
-  saveThread(app.viewing.slug, {id: form.dataset.thread, entries: [newEntry(text)]}, `Comment ${app.viewing.slug}: reply to ${form.dataset.thread}`);
+  if (!app.viewing || !app.thread || !text) return;
+  form.reset();
+  saveThread(app.viewing.slug, {id: app.thread, entries: [newEntry(text)]}, `Comment ${app.viewing.slug}: reply to ${app.thread}`);
+});
+
+// Escape closes the comment box, and a second Escape leaves comment mode
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !app.commenting || document.querySelector("dialog[open]")) return;
+  if (app.picked || app.thread) closeCommentBox();
+  else setCommenting(false);
 });
 
 document.querySelector("#squash-open").addEventListener("click", () => document.querySelector("#squash").showModal());
@@ -1431,8 +1471,8 @@ function route() {
   if (current.view !== "artifact" && app.viewing) {
     app.viewing = null;
     document.querySelector("#frame").setAttribute("src", "about:blank");
-    Object.assign(app, {notes: null, notesOpen: false, quote: null, composing: null});
-    document.querySelector("#comment-form").hidden = true;
+    Object.assign(app, {notes: null, commenting: false, listOpen: false, picked: null, thread: null});
+    document.querySelector("#comment-new").reset();
     renderComments();
   }
   if (current.view === "artifact") openViewer(current.slug, current.tree, current.path, current.params, false);

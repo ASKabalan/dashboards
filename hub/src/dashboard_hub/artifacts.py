@@ -515,9 +515,9 @@ def notes_list(slug: str, status: str = "open") -> list:
     """List the comments the user left on an artifact in the hub app, one thread per comment with its replies.
 
     status: 'open' (the default), 'resolved' or 'all'. Returns [{id, status, created, anchor, entries}]: anchor is
-    {type: 'TextQuoteSelector', exact, prefix, suffix, path, tree} for a comment on a passage (exact is the passage
-    of the page `path`), or {type: 'Page', path, tree} for one on the whole page; entries are the comment and its
-    replies, {id, author, at, text}, oldest first. Answer with notes_reply; notes_resolve once it is dealt with.
+    the element of the page `path` that the comment is on, {type: 'CssSelector', value, text, tag, path, tree}: value
+    is its CSS selector, text the start of its text (empty for an image or a chart), tag its tag name. entries are the
+    comment and its replies, {id, author, at, text}, oldest first. Answer with notes_reply; notes_resolve once it is dealt with.
     """
     if status not in ("open", "resolved", "all"):
         raise HubError("status is 'open', 'resolved' or 'all'")

@@ -108,16 +108,16 @@ def test_comment_threads(hub_env):
     page.mkdir()
     (page / "index.html").write_text("<!DOCTYPE html><title>Ring lengths</title><p>Classic Gaussian rings.</p>")
     run_dashboard(env, "publish", str(page))
-    # a thread as the app writes it: a comment on a passage of the page
+    # a thread as the app writes it: a comment on an element of the page
     thread = {"id": "20261222T150000-ab12cd", "status": "open", "created": "2026-12-22T15:00:00Z",
-              "anchor": {"type": "TextQuoteSelector", "exact": "Gaussian rings", "prefix": "Classic ", "suffix": ".",
+              "anchor": {"type": "CssSelector", "value": "body > p", "text": "Classic Gaussian rings.", "tag": "p",
                          "path": "index.html", "tree": "0" * 40},
               "entries": [{"id": "e1", "author": "Wassim", "at": "2026-12-22T15:00:00Z", "text": "Cite the paper"}]}
     (tmp / "app" / "notes").mkdir(parents=True)
     (tmp / "app" / "notes" / f"{thread['id']}.json").write_text(json.dumps(thread))
     run_dashboard(env, "write", "ring-lengths", str(tmp / "app"), "--message", "Comment ring-lengths: Cite the paper")
     listed = run_dashboard(env, "notes", "list", "ring-lengths")
-    assert [t["id"] for t in listed] == [thread["id"]] and listed[0]["anchor"]["exact"] == "Gaussian rings"
+    assert [t["id"] for t in listed] == [thread["id"]] and listed[0]["anchor"]["value"] == "body > p"
     assert run_dashboard(env, "get", "ring-lengths")["notes"] == 1
 
     run_dashboard(env, "notes", "reply", "ring-lengths", thread["id"], "--text", "Cited in the caption.",

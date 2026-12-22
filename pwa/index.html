@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'">
 <meta name="theme-color" content="#faf9f6" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1a1917" media="(prefers-color-scheme: dark)">
@@ -40,7 +40,7 @@
     </a>
     <strong id="viewer-title"></strong>
     <button id="keep" type="button">Keep offline</button>
-    <button class="icon" id="comments-button" type="button" data-action="comments" aria-label="Comments" aria-pressed="false">
+    <button class="icon" id="comments-button" type="button" data-action="comments" aria-label="Comment" aria-pressed="false">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H10l-5 4v-4H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span class="badge" hidden></span>
     </button>
     <button class="icon" id="fullscreen" type="button" aria-label="Full screen">
@@ -50,22 +50,46 @@
     <button class="icon" id="viewer-menu" type="button" data-action="menu" aria-label="Actions for this dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
   </div>
   <div class="viewer-body">
-    <iframe id="frame" title="Artifact" allow="fullscreen; clipboard-write" allowfullscreen></iframe>
-    <aside id="comments" hidden aria-label="Comments">
+    <div class="frame-area">
+      <iframe id="frame" title="Artifact" allow="fullscreen; clipboard-write" allowfullscreen></iframe>
+      <div id="comment-card" hidden>
+        <form id="comment-new" hidden>
+          <p class="comment-target"></p>
+          <textarea name="text" rows="3" required placeholder="Add a comment" aria-label="Add a comment"></textarea>
+          <div class="row">
+            <button type="button" data-action="comment-wider">Wider</button>
+            <span class="spacer"></span>
+            <button type="button" data-action="comment-close">Cancel</button>
+            <button type="submit" class="primary">Comment</button>
+          </div>
+        </form>
+        <div id="comment-thread" hidden>
+          <p class="comment-target"></p>
+          <div class="entries"></div>
+          <form id="comment-reply" class="reply">
+            <textarea name="text" rows="1" required placeholder="Reply" aria-label="Reply"></textarea>
+            <button type="submit">Send</button>
+          </form>
+          <div class="row">
+            <button type="button" data-action="comment-status">Resolve</button>
+            <span class="spacer"></span>
+            <button type="button" data-action="comment-close">Close</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <aside id="comments" hidden aria-label="All comments">
       <div class="comments-head">
-        <h2>Comments</h2>
-        <button class="icon" type="button" data-action="comments" aria-label="Close the comments"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+        <h2>All comments</h2>
+        <button class="icon" type="button" data-action="comment-list" aria-label="Close the list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
       </div>
       <div id="comment-list"></div>
-      <form id="comment-form" hidden>
-        <p id="comment-quote"></p>
-        <textarea name="text" rows="4" required placeholder="Your comment" aria-label="Your comment"></textarea>
-        <div class="row"><button type="submit" class="primary">Save</button><button type="button" data-action="comment-cancel">Cancel</button></div>
-      </form>
-      <div class="comment-bar">
-        <button type="button" data-action="comment-type"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 10h1M11 10h1M15 10h1M8 14h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>Type</button>
-      </div>
     </aside>
+  </div>
+  <div id="comment-bar" hidden>
+    <span class="hint">Tap what you want to comment on</span>
+    <button type="button" data-action="comment-list">All comments</button>
+    <button type="button" class="primary" data-action="comments">Done</button>
   </div>
 </section>
 
