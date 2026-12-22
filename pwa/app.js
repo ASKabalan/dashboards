@@ -43,14 +43,14 @@ const app = {
   thread: null,            // the id of the comment shown in the comment box
   menuEntry: null,         // the id of the comment or reply whose menu is open
   entryPress: null,        // {entry, pointerId, x, y, held, timer}: a finger or a pen pressed on a comment or a reply
-  editing: null,           // {entry, strokes}: the entry edited in the reply box, and its strokes before (JSON), to tell a change
-  // the drawing of the pen card, for the comment or reply of the comment box: strokes {size, color, points: [[x, y, pressure, t]]},
-  // the strokes before each change (undo), the eraser, the stroke being drawn, the time of the first stroke, whether a pen
-  // was seen (palm rejection), the paper's size in CSS pixels, the strokes not aligned yet and the timer that aligns them,
-  // and the colour of "ink" on the screen. Kept on the device (settings "ink"): the paper, the alignment ("auto" or
-  // "manual"), and the pen's width and colour ("ink", the text colour, or a hex colour).
-  ink: {strokes: [], history: [], eraser: false, active: null, start: null, penSeen: false, width: 0, height: 0, pending: [], alignTimer: null,
-        screenInk: "", paper: "lines", align: "auto", size: 2.5, color: "ink"},
+  editing: null,           // {entry}: the entry edited in the reply box (its drawing changed when js-draw can undo something)
+  // the drawing of the pen card, for the comment or reply of the comment box: js-draw's editor that holds it and its
+  // toolbar (none until the card opens for it), the stored drawing of the entry being edited (loaded when the card
+  // opens), the js-draw ids of the strokes aligned or loaded, the timer that aligns the others, and whether a pen was
+  // seen (palm rejection). Kept on the device (settings "ink"): the paper, the alignment ("auto" or "manual"), and
+  // js-draw's toolbar as it serializes itself (its pens).
+  ink: {editor: null, toolbar: null, drawing: null, aligned: new Set(), alignTimer: null, penSeen: false,
+        paper: "lines", align: "auto", tools: null},
   inkSources: new Map(),   // path of a handwritten note's PNG -> the address the app shows it from
 };
 
@@ -903,7 +903,7 @@ function openEntryMenu(entryId) {
 // device's outbox or from the repository, in the pen card, which opens with it
 async function editEntry(entryId) {
   const entry = app.notes.threads.get(app.thread).entries.find((e) => e.id === entryId);
-  let drawing = {strokes: [], paper: app.ink.paper};
+  let drawing = null;
   if (entry.ink) {
     const path = `artifacts/${app.viewing.slug}/${entry.ink.strokes}`;
     try {
@@ -916,8 +916,8 @@ async function editEntry(entryId) {
     }
   }
   stopEditingEntry();
-  app.editing = {entry: entryId, strokes: JSON.stringify(drawing.strokes)};
-  Object.assign(app.ink, {strokes: drawing.strokes, paper: drawing.paper ?? app.ink.paper});
+  app.editing = {entry: entryId};
+  Object.assign(app.ink, {drawing, paper: drawing?.paper ?? app.ink.paper});
   const form = document.querySelector("#comment-reply");
   form.text.value = entry.text ?? "";
   renderComments();
@@ -1029,115 +1029,62 @@ function renderComments() {
 }
 
 // ---- handwritten notes ------------------------------------------------------------------------------------------
-// The pen card: a paper over the whole screen, to write a comment or a reply by hand (S Pen, finger or mouse). A drawing
-// is strokes {size, color, points} of points [x, y, pressure, t] in CSS pixels of the paper and milliseconds from its
-// first stroke. It waits in the comment box until the comment or reply is sent, so closing the card (Close, Escape, the
-// back gesture) loses nothing; Cancel in the comment box discards it. Sent, it is two files beside the thread,
-// notes/<thread>/<entry>.png and .json, and the entry's ink: {png, strokes, paper}.
+// The pen card: a page over the whole screen, to write a comment or a reply by hand (S Pen, finger or mouse) with
+// js-draw (github.com/personalizedrefrigerator/js-draw, MIT): its editor, and its toolbar of pens, highlighter, eraser,
+// selection, text, images, undo and redo. The page is the pen card's paper, white, lined or squared with a margin, or
+// blank, and it stays where it is: js-draw's panning and zooming are off, and its hand and page buttons are left out of
+// its toolbar. A drawing waits in js-draw's editor until the comment or reply is sent, so closing the card (Close,
+// Escape, the back gesture) loses nothing; Cancel in the comment box discards it, and the next drawing gets a new
+// editor. Sent, it is two files beside the thread, notes/<thread>/<entry>.png and .json (js-draw's SVG of it), and the
+// entry's ink: {png, strokes, paper}.
 // Alignment straightens what was written and sets it on the paper's rules, by geometry alone (the app runs no model):
-// Auto aligns 2 s after the pen last left the paper, Manual when Align now is pressed; Undo takes an alignment back.
-// js-draw (github.com/personalizedrefrigerator/js-draw, MIT) draws the strokes as its own pen does. Its freehand line
-// builder fits smooth curves within 1 to 3 pixels of the points and gives a stroke one width, the mean of its points'
-// widths, each max(pressure, 0.3) times the pen's thickness; its canvas renderer draws them. The pen card's own pointer
-// handling (palm rejection, eraser, alignment) gives it the points the way js-draw's editor gives them to its pen: a move
-// of less than 2 pixels is skipped, coalesced events are not read, and the point where the pen lifts is added at the
-// pressure before it. A stroke being drawn shows on a second canvas, and the browser's Ink API (navigator.ink, where it
-// exists) draws ahead of it to the pen, as js-draw's AcceleratedInkingCanvasRenderer does.
-const inkViewport = new jsdraw.Viewport(() => {}); // the paper's CSS pixels, as in js-draw's editor before any pan or zoom
-const inkRenderer = new jsdraw.CanvasRenderer(document.querySelector("#ink canvas").getContext("2d"), inkViewport);
-const inkWetRenderer = new jsdraw.CanvasRenderer(document.querySelector("#ink canvas.wet").getContext("2d"), inkViewport);
-let inkPresenter = null; // the Ink API's presenter, asked for when the pen card first opens
-
+// Auto aligns 2 s after the pen last left the paper, Manual when Align now is pressed; js-draw's Undo takes an alignment
+// back.
 const INK_LINE = 32; // the height of a line of handwriting, in CSS pixels: the spacing of the lined paper's rules
 const INK_RULES = {lines: {step: 32, offset: 31.5}, squares: {step: 20, offset: 0.5}}; // the rules app.css draws: y = offset + k step
 
-// A point of a stroke as js-draw's pen gives it to its builder: in the stroke's colour ("ink": the colour given), and as
-// wide as max(pressure, 0.3) times the pen's thickness, here twice the stroke's size, so that half pressure draws the size
-function inkDataPoint([x, y, pressure, t], stroke, ink) {
-  return {pos: jsdraw.Vec2.of(x, y), width: Math.max(pressure, 0.3) * 2 * stroke.size, time: t,
-          color: jsdraw.Color4.fromString(stroke.color === "ink" ? ink : stroke.color)};
+// what the pen card's drawing holds: strokes, text and images, the components js-draw lets one select. A drawing loaded
+// from its SVG also has two that are not drawn: the SVG's own attributes and its style sheet, kept for js-draw's next SVG.
+function inkComponents() {
+  return app.ink.editor?.image.getAllComponents().filter((component) => component.isSelectable()) ?? [];
 }
 
-// js-draw's builder of a stroke, given the stroke's points
-function inkBuilder(stroke, ink) {
-  const builder = jsdraw.makeFreehandLineBuilder(inkDataPoint(stroke.points[0], stroke, ink), inkViewport);
-  for (const point of stroke.points.slice(1)) builder.addPoint(inkDataPoint(point, stroke, ink));
-  return builder;
+// the strokes written since the last alignment
+function inkPending() {
+  return inkComponents().filter((component) => component instanceof jsdraw.Stroke && !app.ink.aligned.has(component.getId()));
 }
 
-// The pen card's canvases at the paper's size, in device pixels, with every stroke
-function redrawInk() {
-  const ratio = devicePixelRatio || 1;
-  for (const canvas of document.querySelectorAll("#ink canvas")) {
-    canvas.width = Math.round(canvas.clientWidth * ratio);
-    canvas.height = Math.round(canvas.clientHeight * ratio);
-    canvas.getContext("2d").scale(ratio, ratio); // resizing a canvas resets its drawing state, its scale with it
-  }
-  const canvas = document.querySelector("#ink canvas");
-  app.ink.width = canvas.clientWidth;
-  app.ink.height = canvas.clientHeight;
-  inkViewport.updateScreenSize(jsdraw.Vec2.of(app.ink.width, app.ink.height));
-  app.ink.screenInk = getComputedStyle(canvas).color;
-  for (const stroke of app.ink.strokes) inkBuilder(stroke, app.ink.screenInk).build().render(inkRenderer);
-}
-
-// The pen card's controls, and the comment box's pen buttons: pressed while a drawing waits to go with the comment or reply
+// The pen card's own controls, and the comment box's pen buttons: pressed while a drawing waits to go with the comment or reply
 function renderInk() {
   const ink = app.ink;
   const dialog = document.querySelector("#ink");
+  const drawn = inkComponents().length > 0;
   dialog.querySelector(".paper").dataset.paper = ink.paper;
-  dialog.style.setProperty("--pen-color", ink.color === "ink" ? "var(--hub-fg)" : ink.color);
   for (const button of dialog.querySelectorAll("[data-action='ink-paper']")) button.setAttribute("aria-pressed", String(button.dataset.paper === ink.paper));
-  dialog.querySelector("[data-action='ink-pen']").setAttribute("aria-pressed", String(!ink.eraser));
-  dialog.querySelector("[data-action='ink-pen']").setAttribute("aria-expanded", String(!dialog.querySelector(".ink-pens").hidden));
-  for (const button of dialog.querySelectorAll("[data-action='ink-size']")) button.setAttribute("aria-pressed", String(Number(button.dataset.size) === ink.size));
-  for (const button of dialog.querySelectorAll("[data-action='ink-color']")) button.setAttribute("aria-pressed", String(button.dataset.color === ink.color));
-  dialog.querySelector("[data-action='ink-eraser']").setAttribute("aria-pressed", String(ink.eraser));
-  dialog.querySelector("[data-action='ink-undo']").disabled = !ink.history.length;
-  dialog.querySelector("[data-action='ink-send']").disabled = !ink.strokes.length;
+  dialog.querySelector("[data-action='ink-send']").disabled = !drawn;
   for (const button of dialog.querySelectorAll("[data-action='ink-align-mode']")) button.setAttribute("aria-pressed", String(button.dataset.align === ink.align));
   dialog.querySelector("[data-action='ink-align']").hidden = ink.align !== "manual";
-  dialog.querySelector("[data-action='ink-align']").disabled = !ink.pending.some((stroke) => ink.strokes.includes(stroke));
+  dialog.querySelector("[data-action='ink-align']").disabled = !inkPending().length;
   for (const form of [document.querySelector("#comment-new"), document.querySelector("#comment-reply")]) {
-    form.querySelector("[data-action='ink-open']").setAttribute("aria-pressed", String(ink.strokes.length > 0));
-    form.text.required = !ink.strokes.length; // a drawing goes without typed text
+    form.querySelector("[data-action='ink-open']").setAttribute("aria-pressed", String(drawn));
+    form.text.required = !drawn; // a drawing goes without typed text
   }
 }
 
-// A new comment box starts with no drawing; the paper, the alignment and the pen chosen, and whether a pen was seen, stay
+// A new comment box starts with no drawing: js-draw's editor goes, and the pen card makes a new one when it opens. Its
+// canvases are emptied first, as js-draw's copy and paste listeners on the document keep a removed editor. The paper, the
+// alignment, js-draw's pens, and whether a pen was seen stay.
 function resetInk() {
   clearTimeout(app.ink.alignTimer);
-  Object.assign(app.ink, {strokes: [], history: [], eraser: false, active: null, start: null, pending: []});
-  document.querySelector("#ink .ink-pens").hidden = true;
+  for (const canvas of app.ink.editor?.getRootElement().querySelectorAll("canvas") ?? []) canvas.width = canvas.height = 0;
+  app.ink.editor?.remove();
+  Object.assign(app.ink, {editor: null, toolbar: null, drawing: null, aligned: new Set()});
   renderInk();
 }
 
-// the paper, the alignment and the pen chosen stay on this device for the next drawing
+// the paper, the alignment and js-draw's toolbar (its pens: their kinds, widths and colours) stay on this device
 function keepInkSettings() {
-  write("settings", "ink", {paper: app.ink.paper, align: app.ink.align, size: app.ink.size, color: app.ink.color});
-}
-
-// a point of a stroke: where the event is on the paper, the pen's pressure (a mouse or a finger: half), and when
-function inkPoint(event) {
-  return [Math.round((event.clientX - app.ink.active.left) * 10) / 10, Math.round((event.clientY - app.ink.active.top) * 10) / 10,
-          event.pointerType === "pen" ? Math.round(event.pressure * 100) / 100 : 0.5, Math.round(event.timeStamp - app.ink.start)];
-}
-
-// The eraser at a point of the paper: the strokes that pass within its reach are taken out whole
-function eraseAt(x, y) {
-  const kept = app.ink.strokes.filter((stroke) => !stroke.points.some((point, i) => {
-    const [x0, y0] = stroke.points[Math.max(i - 1, 0)];
-    const [x1, y1] = point;
-    // the distance from (x, y) to the segment from (x0, y0) to (x1, y1)
-    const length = (x1 - x0) ** 2 + (y1 - y0) ** 2;
-    const along = length ? Math.max(0, Math.min(1, ((x - x0) * (x1 - x0) + (y - y0) * (y1 - y0)) / length)) : 0;
-    return Math.hypot(x - x0 - along * (x1 - x0), y - y0 - along * (y1 - y0)) <= 12 + stroke.size;
-  }));
-  if (kept.length === app.ink.strokes.length) return;
-  if (!app.ink.active.erased) app.ink.history.push(app.ink.strokes); // one sweep of the eraser, one undo
-  app.ink.active.erased = true;
-  app.ink.strokes = kept;
-  redrawInk();
+  write("settings", "ink", {paper: app.ink.paper, align: app.ink.align, tools: app.ink.tools});
 }
 
 function median(values) {
@@ -1145,10 +1092,11 @@ function median(values) {
   return (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.ceil((sorted.length - 1) / 2)]) / 2;
 }
 
-// Aligns the strokes written since the last alignment, and says whether any moved. They are read as lines of
-// handwriting in the order they were written: a stroke goes on the line of the stroke before it when it sits level with
-// that line's strokes beside it (a dot or an accent above, a comma or a descender below, within 0.75 and 0.6 of a line);
-// else on another line it sits level with; else it starts a line (the next line: back to the left and a line lower).
+// Aligns the strokes written since the last alignment, as one change of js-draw's. Each stroke is read as the points of
+// its path (where the path starts and where each of its segments ends), and the strokes as lines of handwriting in the
+// order they were written: a stroke goes on the line of the stroke before it when it sits level with that line's strokes
+// beside it (a dot or an accent above, a comma or a descender below, within 0.75 and 0.6 of a line); else on another line
+// it sits level with; else it starts a line (the next line: back to the left and a line lower).
 // Each line is turned straight about its centre by the least-squares slope of its points, and on lined or squared paper
 // moved so that its baseline (the median of its strokes' lowest points) is on the nearest rule. A line shorter than four
 // lines of handwriting is too short to measure its slant, and one tilted more than 15 degrees is tilted on purpose:
@@ -1157,14 +1105,16 @@ function median(values) {
 function alignInk() {
   const ink = app.ink;
   clearTimeout(ink.alignTimer);
-  const strokes = ink.pending.filter((stroke) => ink.strokes.includes(stroke));
-  ink.pending = [];
-  const lines = []; // each a list of {stroke, left, top, right, bottom, middle}
+  const strokes = inkPending();
+  for (const stroke of strokes) ink.aligned.add(stroke.getId());
+  const lines = []; // each a list of {stroke, points, left, top, right, bottom, middle}
   let current = null; // the line of the stroke before
   for (const stroke of strokes) {
+    const path = stroke.getPath();
+    const points = [path.startPoint, ...path.parts.map((part) => part.endPoint ?? part.point)];
     let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
-    for (const [x, y] of stroke.points) [left, top, right, bottom] = [Math.min(left, x), Math.min(top, y), Math.max(right, x), Math.max(bottom, y)];
-    const box = {stroke, left, top, right, bottom, middle: (top + bottom) / 2};
+    for (const {x, y} of points) [left, top, right, bottom] = [Math.min(left, x), Math.min(top, y), Math.max(right, x), Math.max(bottom, y)];
+    const box = {stroke, points, left, top, right, bottom, middle: (top + bottom) / 2};
     current = (current ? [current, ...lines.filter((line) => line !== current).reverse()] : []).find((line) => {
       // the line's height where the stroke is: the middles of its strokes beside it, else of its last stroke
       const beside = line.filter((other) => other.left < box.right + INK_LINE && other.right > box.left - INK_LINE);
@@ -1175,46 +1125,39 @@ function alignInk() {
     current.push(box);
   }
   const rules = INK_RULES[ink.paper]; // none on blank paper
-  const moved = new Map();
+  const commands = [];
   for (const line of lines) {
     const [left, right] = [Math.min(...line.map((box) => box.left)), Math.max(...line.map((box) => box.right))];
-    const points = line.flatMap((box) => box.stroke.points);
-    const meanX = points.reduce((sum, point) => sum + point[0], 0) / points.length;
-    const meanY = points.reduce((sum, point) => sum + point[1], 0) / points.length;
-    const slant = Math.atan(points.reduce((sum, point) => sum + (point[0] - meanX) * (point[1] - meanY), 0)
-                            / points.reduce((sum, point) => sum + (point[0] - meanX) ** 2, 0));
+    const points = line.flatMap((box) => box.points);
+    const meanX = points.reduce((sum, point) => sum + point.x, 0) / points.length;
+    const meanY = points.reduce((sum, point) => sum + point.y, 0) / points.length;
+    const slant = Math.atan(points.reduce((sum, point) => sum + (point.x - meanX) * (point.y - meanY), 0)
+                            / points.reduce((sum, point) => sum + (point.x - meanX) ** 2, 0));
     const angle = right - left > 4 * INK_LINE && Math.abs(slant) <= Math.PI / 12 ? slant : 0;
-    const turned = line.map((box) => box.stroke.points.map(([x, y, pressure, t]) =>
-      [meanX + (x - meanX) * Math.cos(angle) + (y - meanY) * Math.sin(angle), meanY - (x - meanX) * Math.sin(angle) + (y - meanY) * Math.cos(angle), pressure, t]));
-    const bottoms = turned.map((stroke) => Math.max(...stroke.map((point) => point[1])));
-    if (Math.max(...bottoms) - Math.min(...turned.map((stroke) => Math.min(...stroke.map((point) => point[1])))) > 2 * INK_LINE) continue;
+    // turned about the centre: x' = meanX + (x - meanX) cos + (y - meanY) sin, y' = meanY - (x - meanX) sin + (y - meanY) cos
+    const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+    const heights = line.map((box) => box.points.map((point) => meanY - (point.x - meanX) * sin + (point.y - meanY) * cos));
+    const bottoms = heights.map((ys) => Math.max(...ys));
+    if (Math.max(...bottoms) - Math.min(...heights.map((ys) => Math.min(...ys))) > 2 * INK_LINE) continue;
     const baseline = median(bottoms);
     const rule = rules ? rules.offset + rules.step * Math.round((baseline - rules.offset) / rules.step) : baseline;
     const shift = rules && Math.abs(rule - baseline) <= 0.3 * rules.step ? rule - baseline : 0;
     if (Math.abs(angle) * (right - left) < 1 && Math.abs(shift) < 0.5) continue; // already straight and on its rule
-    line.forEach((box, i) => moved.set(box.stroke, {...box.stroke, points: turned[i].map(([x, y, pressure, t]) =>
-      [Math.round(x * 10) / 10, Math.round((y + shift) * 10) / 10, pressure, t])}));
+    // the turn, then the shift onto the rule, as js-draw's affine matrix [a1 a2 a3; b1 b2 b3; 0 0 1]
+    const transform = new jsdraw.Mat33(cos, sin, meanX - meanX * cos - meanY * sin, -sin, cos, meanY + meanX * sin - meanY * cos + shift, 0, 0, 1);
+    for (const box of line) commands.push(box.stroke.transformBy(transform));
   }
-  if (!moved.size) return false;
-  ink.history.push(ink.strokes);
-  ink.strokes = ink.strokes.map((stroke) => moved.get(stroke) ?? stroke);
-  return true;
+  if (commands.length) ink.editor.dispatch(jsdraw.uniteCommands(commands));
 }
 
-// A drawing sent with a comment or a reply, beside its thread: the strokes as drawn, and a PNG for agents to read. The PNG
-// is the strokes alone on white, in their colours ("ink" near black), cropped to them with a margin; its long edge is between 400 and 1568 pixels, the most a
+// A drawing sent with a comment or a reply, beside its thread: js-draw's SVG of it, and a PNG for agents to read. The PNG
+// is the drawing alone on white, cropped to it with a margin; its long edge is between 400 and 1568 pixels, the most a
 // model reads without downscaling it (platform.claude.com/docs/en/build-with-claude/vision, "Resolution and token cost").
 async function saveInk(slug, thread, entry, drawing) {
-  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const stroke of drawing.strokes) {
-    for (const [x, y] of stroke.points) {
-      [left, top] = [Math.min(left, x - stroke.size), Math.min(top, y - stroke.size)];
-      [right, bottom] = [Math.max(right, x + stroke.size), Math.max(bottom, y + stroke.size)];
-    }
-  }
-  const [width, height] = [right - left + 32, bottom - top + 32];
+  const box = jsdraw.Rect2.union(...drawing.components.map((component) => component.getBBox()));
+  const [width, height] = [box.w + 32, box.h + 32];
   const scale = Math.min(1568 / Math.max(width, height), Math.max(1, 400 / Math.max(width, height)));
-  // drawn by js-draw on a canvas of its own, scaled up to the PNG's pixels
+  // drawn by js-draw's canvas renderer on a canvas of its own, scaled up to the PNG's pixels, the drawing 16 pixels in
   const canvas = document.createElement("canvas");
   canvas.width = Math.ceil(width * scale);
   canvas.height = Math.ceil(height * scale);
@@ -1224,16 +1167,15 @@ async function saveInk(slug, thread, entry, drawing) {
   context.scale(scale, scale);
   const viewport = new jsdraw.Viewport(() => {});
   viewport.updateScreenSize(jsdraw.Vec2.of(width, height));
+  viewport.resetTransform(jsdraw.Mat33.translation(jsdraw.Vec2.of(16 - box.x, 16 - box.y)));
   const renderer = new jsdraw.CanvasRenderer(context, viewport);
-  for (const stroke of drawing.strokes) {
-    inkBuilder({...stroke, points: stroke.points.map(([x, y, pressure, t]) => [x - left + 16, y - top + 16, pressure, t])}, "#111").build().render(renderer);
-  }
+  for (const component of drawing.components) component.render(renderer);
   const png = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
   const folder = `notes/${thread}`;
   await write("outbox", `artifacts/${slug}/${folder}/${entry}.png`,
               {base64: base64(new Uint8Array(await png.arrayBuffer())), message: `Comment ${slug}: handwriting ${entry}`});
   await write("outbox", `artifacts/${slug}/${folder}/${entry}.json`,
-              {content: `${JSON.stringify({width: drawing.width, height: drawing.height, paper: drawing.paper, strokes: drawing.strokes})}\n`,
+              {content: `${JSON.stringify({width: drawing.width, height: drawing.height, paper: drawing.paper, svg: drawing.svg})}\n`,
                message: `Comment ${slug}: strokes of ${entry}`});
   return {png: `${folder}/${entry}.png`, strokes: `${folder}/${entry}.json`, paper: drawing.paper};
 }
@@ -1444,39 +1386,52 @@ document.addEventListener("click", async (event) => {
     dialog.querySelector(".comment-target").textContent = describeTarget(app.picked?.anchor ?? app.notes?.threads.get(app.thread)?.anchor);
     dialog.querySelector("[data-action='ink-send']").textContent = app.picked ? "Comment" : app.editing ? "Save" : "Send";
     dialog.showModal();
-    if (!inkPresenter) navigator.ink?.requestPresenter({presentationArea: dialog.querySelector("canvas.wet")}).then((presenter) => { inkPresenter = presenter; });
-    redrawInk();
+    if (!app.ink.editor) {
+      // js-draw's editor on the paper, with the pens of the handwriting trial: near black and blue, 2.5 px wide at half
+      // pressure (js-draw draws max(pressure, 0.3) times the thickness), or those last left on this device
+      const editor = new jsdraw.Editor(dialog.querySelector(".paper"), {wheelEventsEnabled: false, minZoom: 1, maxZoom: 1});
+      editor.getRootElement().style.height = "100%";
+      // the page stays where it is: no tool pans or zooms it, and what moves it all the same (a selection dragged to an
+      // edge, a drawing loaded) is put back at once, the way js-draw keeps its own zoom limits
+      for (const tool of editor.toolController.getMatchingTools(jsdraw.PanZoomTool)) tool.setEnabled(false);
+      editor.notifier.on(jsdraw.EditorEventType.ViewportChanged, (change) => {
+        if (!change.newTransform.eq(jsdraw.Mat33.identity)) editor.viewport.resetTransform(jsdraw.Mat33.identity);
+      });
+      const [pen, secondPen] = editor.toolController.getMatchingTools(jsdraw.PenTool);
+      pen.setColor(jsdraw.Color4.fromHex("#111111"));
+      pen.setThickness(5);
+      secondPen.setColor(jsdraw.Color4.fromHex("#2563eb"));
+      secondPen.setThickness(5);
+      // js-draw's toolbar without its hand (panning) and page buttons: undo and redo, the pens and the highlighter, the
+      // eraser, selection, text, and images
+      const toolbar = editor.addToolbar(false);
+      toolbar.addDefaultActionButtons();
+      toolbar.addWidgetsForPrimaryTools((tool) => !(tool instanceof jsdraw.PanZoomTool));
+      toolbar.addWidget(new jsdraw.InsertImageWidget(editor));
+      if (app.ink.tools) toolbar.deserializeState(app.ink.tools);
+      editor.notifier.on(jsdraw.EditorEventType.UndoRedoStackUpdated, renderInk);
+      Object.assign(app.ink, {editor, toolbar});
+      // the drawing of the entry being edited: js-draw's SVG, or the strokes of a drawing made before js-draw, points
+      // [x, y, pressure, t] ("ink": near black), each built as js-draw's pen builds one
+      const drawing = app.ink.drawing;
+      if (drawing?.svg) await editor.loadFromSVG(drawing.svg);
+      for (const stroke of drawing?.strokes ?? []) {
+        const color = jsdraw.Color4.fromString(stroke.color === "ink" ? "#111111" : stroke.color);
+        const [first, ...rest] = stroke.points.map(([x, y, pressure, t]) => ({pos: jsdraw.Vec2.of(x, y), width: Math.max(pressure, 0.3) * 2 * stroke.size, color, time: t}));
+        const builder = jsdraw.makeFreehandLineBuilder(first, editor.viewport);
+        for (const point of rest) builder.addPoint(point);
+        editor.dispatch(jsdraw.EditorImage.addComponent(builder.build()), false);
+      }
+      for (const component of editor.image.getAllComponents()) app.ink.aligned.add(component.getId());
+      // js-draw outlines the part of the page it saves, unless that part follows the drawing: here it follows it, so the
+      // page shows no outline (when the drawing is sent, the part saved is set to the whole page)
+      editor.dispatch(editor.image.setAutoresizeEnabled(true), false);
+    }
     renderInk();
   }
   else if (action === "ink-paper") {
     app.ink.paper = target.dataset.paper;
     keepInkSettings();
-    renderInk();
-  }
-  else if (action === "ink-pen") {
-    // the pen again after the eraser, and its menu of widths and colours opened or closed
-    app.ink.eraser = false;
-    document.querySelector("#ink .ink-pens").hidden = !document.querySelector("#ink .ink-pens").hidden;
-    renderInk();
-  }
-  else if (action === "ink-size") {
-    app.ink.size = Number(target.dataset.size);
-    keepInkSettings();
-    renderInk();
-  }
-  else if (action === "ink-color") {
-    app.ink.color = target.dataset.color;
-    keepInkSettings();
-    renderInk();
-  }
-  else if (action === "ink-eraser") {
-    app.ink.eraser = !app.ink.eraser;
-    document.querySelector("#ink .ink-pens").hidden = true;
-    renderInk();
-  }
-  else if (action === "ink-undo" && app.ink.history.length) {
-    app.ink.strokes = app.ink.history.pop();
-    redrawInk();
     renderInk();
   }
   else if (action === "ink-align-mode") {
@@ -1486,7 +1441,7 @@ document.addEventListener("click", async (event) => {
     renderInk();
   }
   else if (action === "ink-align") {
-    if (alignInk()) redrawInk();
+    alignInk();
     renderInk();
   }
   else if (action === "ink-close") document.querySelector("#ink").close();
@@ -1628,13 +1583,15 @@ document.querySelector("#comment-new").addEventListener("submit", async (event) 
   const form = event.target;
   const viewing = app.viewing;
   const text = form.text.value.trim();
-  if (!viewing || !app.picked || (!text && !app.ink.strokes.length)) return;
+  if (!viewing || !app.picked || (!text && !inkComponents().length)) return;
   const at = new Date().toISOString();
   const entry = newEntry(text);
   const thread = {id: `${at.replace(/[-:]/g, "").slice(0, 15)}-${crypto.randomUUID().slice(0, 6)}`, status: "open", created: at,
                   anchor: {type: "CssSelector", ...app.picked.anchor, path: viewing.page ?? viewing.path, tree: viewing.tree},
                   entries: [entry]};
-  const drawing = app.ink.strokes.length ? {strokes: app.ink.strokes, paper: app.ink.paper, width: app.ink.width, height: app.ink.height} : null;
+  const size = app.ink.editor?.viewport.getScreenRectSize();
+  app.ink.editor?.dispatch(app.ink.editor.setImportExportRect(new jsdraw.Rect2(0, 0, size.x, size.y)), false); // js-draw's SVG shows the whole page
+  const drawing = inkComponents().length ? {components: inkComponents(), svg: app.ink.editor.toSVG().outerHTML, paper: app.ink.paper, width: size.x, height: size.y} : null;
   form.reset();
   closeCommentBox();
   if (drawing) entry.ink = await saveInk(viewing.slug, thread.id, entry.id, drawing);
@@ -1649,12 +1606,14 @@ document.querySelector("#comment-reply").addEventListener("submit", async (event
   const viewing = app.viewing;
   const thread = app.thread;
   const text = form.text.value.trim();
-  if (!viewing || !thread || (!text && !app.ink.strokes.length)) return;
+  if (!viewing || !thread || (!text && !inkComponents().length)) return;
   const editing = app.editing;
   const old = editing ? app.notes.threads.get(thread).entries.find((e) => e.id === editing.entry) : null;
   const entry = old ? {...old, text, edited: new Date().toISOString()} : newEntry(text);
-  const drawing = app.ink.strokes.length ? {strokes: app.ink.strokes, paper: app.ink.paper, width: app.ink.width, height: app.ink.height} : null;
-  const redrawn = !old || JSON.stringify(app.ink.strokes) !== editing.strokes;
+  const size = app.ink.editor?.viewport.getScreenRectSize();
+  app.ink.editor?.dispatch(app.ink.editor.setImportExportRect(new jsdraw.Rect2(0, 0, size.x, size.y)), false); // js-draw's SVG shows the whole page
+  const drawing = inkComponents().length ? {components: inkComponents(), svg: app.ink.editor.toSVG().outerHTML, paper: app.ink.paper, width: size.x, height: size.y} : null;
+  const redrawn = !old || app.ink.editor?.history.undoStackSize > 0;
   const message = `Comment ${viewing.slug}: ${old ? `edit ${entry.id}` : `reply to ${thread}`}`;
   app.editing = null;
   form.reset();
@@ -1706,100 +1665,36 @@ entriesBox.addEventListener("contextmenu", (event) => {
   if (!app.entryPress) openEntryMenu(entry.dataset.entry); // a right-click; a long press opens the menu when it lifts
 });
 
-// The pen card: a stroke follows the pen, finger or mouse pressed on the paper. Once a pen has been seen on or above
-// the paper (an S Pen hovering counts), touches are the hand resting on the screen and draw nothing (palm rejection);
-// a stroke that a hand began before the pen came is taken back. Pointer events: developer.mozilla.org/docs/Web/API/Pointer_events
-const inkCanvas = document.querySelector("#ink canvas");
-inkCanvas.addEventListener("pointerover", (event) => {
-  if (event.pointerType === "pen") app.ink.penSeen = true;
-});
-inkCanvas.addEventListener("pointerdown", (event) => {
-  const ink = app.ink;
-  if (event.pointerType === "pen") {
-    ink.penSeen = true;
-    if (ink.active?.touch) {
-      if (ink.active.stroke || ink.active.erased) ink.strokes = ink.history.pop();
-      ink.active = null;
-      redrawInk();
+// The pen card's page, under js-draw's toolbar: once a pen has been seen on or above it (an S Pen hovering counts),
+// touches are the hand resting on the screen and do not reach js-draw (palm rejection); until then a finger writes.
+// js-draw's pen drops a stroke that a hand began when the pen comes down. In Auto, what was written is aligned 2 s after
+// the pen last left the page. Pointer events: developer.mozilla.org/docs/Web/API/Pointer_events
+for (const type of ["pointerover", "pointerdown", "pointermove", "pointerup", "pointercancel"]) {
+  document.querySelector("#ink .paper").addEventListener(type, (event) => {
+    if (!event.target.closest(".imageEditorRenderArea")) return; // js-draw's toolbar takes every touch
+    if (event.pointerType === "pen") app.ink.penSeen = true;
+    if (event.pointerType === "touch" && app.ink.penSeen) {
+      event.stopPropagation(); // before js-draw's own listeners, on the page below this one
+      return;
     }
-  }
-  if (ink.active || event.button !== 0 || (event.pointerType === "touch" && ink.penSeen)) return;
-  event.preventDefault();
-  clearTimeout(ink.alignTimer);
-  document.querySelector("#ink .ink-pens").hidden = true;
-  inkCanvas.setPointerCapture(event.pointerId);
-  const box = inkCanvas.getBoundingClientRect();
-  ink.start ??= event.timeStamp;
-  ink.active = {id: event.pointerId, touch: event.pointerType === "touch", left: box.left, top: box.top, stroke: null, erased: false};
-  const point = inkPoint(event);
-  if (ink.eraser) {
-    eraseAt(point[0], point[1]);
-    return;
-  }
-  ink.history.push(ink.strokes);
-  ink.active.stroke = {size: ink.size, color: ink.color, points: [point]};
-  ink.strokes = [...ink.strokes, ink.active.stroke];
-  ink.pending.push(ink.active.stroke);
-  // the stroke being drawn, on the second canvas: its first point is a dot
-  ink.active.builder = inkBuilder(ink.active.stroke, ink.screenInk);
-  inkWetRenderer.clear();
-  ink.active.builder.preview(inkWetRenderer);
-});
-inkCanvas.addEventListener("pointermove", (event) => {
-  const active = app.ink.active;
-  if (event.pointerType === "pen") app.ink.penSeen = true;
-  if (!active || event.pointerId !== active.id) return;
-  if (!active.stroke) {
-    // the eraser: every position the pen reported since the last event (getCoalescedEvents is not in every browser)
-    const coalesced = event.getCoalescedEvents?.() ?? [];
-    for (const each of coalesced.length ? coalesced : [event]) {
-      const [x, y] = inkPoint(each);
-      eraseAt(x, y);
-    }
-    return;
-  }
-  const trail = active.builder.inkTrailStyle();
-  if (event.isTrusted) inkPresenter?.updateInkTrailStartPoint(event, {color: trail.color.toHexString(), diameter: Math.max(1, Math.ceil(trail.width))});
-  const point = inkPoint(event);
-  const last = active.stroke.points.at(-1);
-  if (Math.hypot(point[0] - last[0], point[1] - last[1]) < 2) return;
-  active.stroke.points.push(point);
-  active.builder.addPoint(inkDataPoint(point, active.stroke, app.ink.screenInk));
-  inkWetRenderer.clear();
-  active.builder.preview(inkWetRenderer);
-});
-// Auto: the strokes are aligned 2 s after the pen (or the eraser) last left the paper; a stroke begun before then waits with them
-for (const type of ["pointerup", "pointercancel"]) {
-  inkCanvas.addEventListener(type, (event) => {
-    const active = app.ink.active;
-    if (active?.id !== event.pointerId) return;
-    if (active.stroke) {
-      // a pen lifting reports no pressure: its point goes in at the pressure before it, then the stroke is drawn for good
-      const point = inkPoint(event);
-      point[2] = active.stroke.points.at(-1)[2];
-      active.stroke.points.push(point);
-      active.builder.addPoint(inkDataPoint(point, active.stroke, app.ink.screenInk));
-      inkWetRenderer.clear();
-      active.builder.build().render(inkRenderer);
-    }
-    app.ink.active = null;
-    if (app.ink.align === "auto" && app.ink.pending.length) {
+    if (type === "pointerdown") clearTimeout(app.ink.alignTimer);
+    if ((type === "pointerup" || type === "pointercancel") && app.ink.align === "auto") {
+      clearTimeout(app.ink.alignTimer);
       app.ink.alignTimer = setTimeout(() => {
-        if (alignInk()) redrawInk();
+        alignInk();
         renderInk();
       }, 2000);
     }
-    renderInk();
-  });
+  }, {capture: true});
 }
-// the paper follows the screen (rotation, split screen): the canvas is drawn again at its new size, the strokes where they were
-new ResizeObserver(() => {
-  if (document.querySelector("#ink").open) redrawInk();
-}).observe(document.querySelector("#ink .paper"));
 // closed by Close, Escape or the back gesture: the drawing waits in the comment box, its pen button pressed; in Auto,
-// aligned first
+// aligned first. js-draw's pens, as they were left, stay for the next drawing.
 document.querySelector("#ink").addEventListener("close", () => {
   if (app.ink.align === "auto") alignInk();
+  if (app.ink.toolbar) {
+    app.ink.tools = app.ink.toolbar.serializeState();
+    keepInkSettings();
+  }
   renderInk();
 });
 
