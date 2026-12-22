@@ -85,18 +85,51 @@
   <form id="edit-form" method="dialog">
     <h2>Rename, move or tag</h2>
     <label>Title<input name="title" required></label>
-    <div class="field">
+    <div class="field folder-picker">
       <span class="field-label">Folder</span>
       <input type="hidden" name="folder">
       <div class="picker-search">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15.5 15.5L21 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-        <input id="folder-search" type="search" placeholder="Search folders" autocomplete="off" aria-label="Search folders">
+        <input class="picker-query" type="search" placeholder="Search folders" autocomplete="off" aria-label="Search folders">
       </div>
-      <div class="picker-list" id="folder-list" role="listbox" aria-label="Folders"></div>
+      <div class="picker-list" role="listbox" aria-label="Folders"></div>
     </div>
     <label>Tags, separated by commas<input name="tags" autocomplete="off"></label>
     <label>Description<textarea name="description" rows="3"></textarea></label>
     <div class="row"><button value="save" class="primary">Save</button><button value="cancel">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="folder-actions" class="sheet">
+  <h2></h2>
+  <button type="button" data-action="folder-edit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M13.5 6.5l4 4" fill="none" stroke="currentColor" stroke-width="2"/></svg>Rename or move</button>
+  <button type="button" data-action="folder-delete" class="danger"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Delete</button>
+  <form method="dialog"><button value="close">Close</button></form>
+</dialog>
+
+<dialog id="folder-edit" class="sheet">
+  <form id="folder-form" method="dialog">
+    <h2>Rename or move</h2>
+    <label>Name<input name="label" autocomplete="off" spellcheck="false"></label>
+    <div class="field folder-picker">
+      <span class="field-label">Inside</span>
+      <input type="hidden" name="parent">
+      <div class="picker-search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15.5 15.5L21 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <input class="picker-query" type="search" placeholder="Search folders" autocomplete="off" aria-label="Search folders">
+      </div>
+      <div class="picker-list" role="listbox" aria-label="Folders"></div>
+    </div>
+    <p class="warning" id="folder-error" role="status"></p>
+    <div class="row"><button value="save" class="primary">Save</button><button value="cancel">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="folder-delete" class="sheet">
+  <form id="folder-delete-form" method="dialog">
+    <h2></h2>
+    <p id="folder-delete-note"></p>
+    <div class="row"><button value="delete" class="danger"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Delete</button><button value="cancel">Cancel</button></div>
   </form>
 </dialog>
 

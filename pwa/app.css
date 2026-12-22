@@ -75,12 +75,18 @@ label select { justify-self: start; }
 dialog.sheet { border: 1px solid var(--hub-border); border-radius: 14px; background: var(--hub-surface); color: var(--hub-fg);
                padding: 18px; width: min(440px, calc(100vw - 24px)); }
 dialog.sheet::backdrop { background: rgb(0 0 0 / .35); }
-#actions { display: none; }
-#actions[open] { display: grid; gap: 8px; }
-#actions h2, #edit h2 { margin: 0 0 6px; font-size: 17px; }
-#actions button { text-align: left; }
-#actions form button { width: 100%; text-align: center; }
-#edit-form, #separator-form { display: grid; gap: 12px; }
+#actions, #folder-actions { display: none; }
+#actions[open], #folder-actions[open] { display: grid; gap: 8px; }
+#actions h2, #edit h2, #folder-actions h2, #folder-edit h2, #folder-delete h2 { margin: 0 0 6px; font-size: 17px; }
+#actions button, #folder-actions button { text-align: left; }
+#actions form button, #folder-actions form button { width: 100%; text-align: center; }
+#folder-actions button svg, #folder-delete button svg { width: 18px; height: 18px; margin-right: 10px; vertical-align: -3px; }
+#edit-form, #separator-form, #folder-form, #folder-delete-form { display: grid; gap: 12px; }
+#folder-delete-note { margin: 0; }
+.warning { margin: 0; color: var(--hub-danger); font-size: 14px; }
+.path .pen { min-width: 36px; min-height: 36px; color: var(--hub-muted); }
+.path .pen svg { width: 18px; height: 18px; }
+.lifted { transform: scale(1.04); box-shadow: 0 10px 28px rgb(0 0 0 / .22); transition: transform .12s, box-shadow .12s; }
 .field { display: grid; gap: 6px; }
 .field-label { font-weight: 600; font-size: 14px; }
 .picker-search { position: relative; }

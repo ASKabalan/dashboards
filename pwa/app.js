@@ -10,6 +10,7 @@ const ICONS = {
   moon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg>',
   sun: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
   folder: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2.2h8.4A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></svg>',
+  pen: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M13.5 6.5l4 4" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
 };
 const ID = /^[A-Za-z0-9._-]{1,128}$/;
 const darkQuery = matchMedia("(prefers-color-scheme: dark)");
@@ -34,6 +35,7 @@ const app = {
   separatorEdit: null,     // {block, id}: the separator the dialog adds (id null) or changes
   drag: {press: null, active: null, droppedAt: 0}, // a press on the main page, and what it drags
   folders: [],             // every folder, in the order of the main page, for the menus
+  menuFolder: null,        // the folder whose menu is open
 };
 
 function escapeHtml(text) {
@@ -383,13 +385,18 @@ function whenText(iso) {
 // hub.json's layout. Those the layout does not list come first: folders by name, dashboards newest first.
 function folderContent(container, folderNames, live) {
   const stored = app.hub.layout?.[container] ?? {};
-  const subfolders = [...folderNames].filter((name) => name.slice(0, Math.max(0, name.lastIndexOf("/"))) === container).sort();
+  const subfolders = [...folderNames].filter((name) => parentFolder(name) === container).sort();
   const slugs = live.filter((m) => (m.folder ?? "") === container)
     .sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? "")).map((m) => m.slug);
   const folders = [...new Set(stored.folders ?? [])].filter((item) => item?.separator !== undefined || subfolders.includes(item));
   const dashboards = [...new Set(stored.dashboards ?? [])].filter((item) => item?.separator !== undefined || slugs.includes(item));
   return {folders: [...subfolders.filter((name) => !folders.includes(name)), ...folders],
           dashboards: [...slugs.filter((slug) => !dashboards.includes(slug)), ...dashboards]};
+}
+
+// the folder a folder sits in: "Research" for "Research/Spherical", "" (the top level) for "Research"
+function parentFolder(name) {
+  return name.slice(0, Math.max(0, name.lastIndexOf("/")));
 }
 
 // every folder in the order of the main page, each followed by the folders inside it
@@ -472,7 +479,8 @@ function renderGallery() {
       const name = parts.slice(0, i + 1).join("/");
       return '<span aria-hidden="true">›</span>' + (i === parts.length - 1 ? `<span>${escapeHtml(part)}</span>`
         : `<a href="#/f/${encodeURIComponent(name)}" data-folder="${escapeHtml(name)}">${escapeHtml(part)}</a>`);
-    }).join("")}</h1>`;
+    }).join("")}${container ? `<button class="icon pen" type="button" data-action="folder-menu" data-path="${escapeHtml(container)}"`
+      + ` aria-label="Rename, move or delete this folder">${ICONS.pen}</button>` : ""}</h1>`;
     const inside = live.filter((m) => m.folder === container || m.folder?.startsWith(`${container}/`));
     const keepFolder = !container || !inside.length ? ""
       : inside.every((m) => app.kept.has(m.slug)) ? `<button type="button" data-action="clear-folder">Clear this folder's offline copy</button>`
@@ -781,21 +789,63 @@ function openEditor(slug) {
   const form = document.querySelector("#edit-form");
   form.title.value = meta.title;
   form.folder.value = meta.folder ?? "";
-  document.querySelector("#folder-search").value = "";
-  renderFolderPicker();
+  const picker = form.querySelector(".folder-picker");
+  picker.querySelector(".picker-query").value = "";
+  renderFolderPicker(picker);
   form.tags.value = (meta.tags ?? []).join(", ");
   form.description.value = meta.description ?? "";
   document.querySelector("#edit").showModal();
-  document.querySelector('#folder-list [aria-selected="true"]')?.scrollIntoView({block: "nearest"});
+  picker.querySelector('[aria-selected="true"]')?.scrollIntoView({block: "nearest"});
 }
 
-// The folder menu of "Rename, move or tag": the folders that match the search, a line, then No folder (the top
-// level). A search that names no folder offers it as a new one.
-function renderFolderPicker() {
-  const chosen = document.querySelector("#edit-form").folder.value;
-  const query = document.querySelector("#folder-search").value.trim().replace(/^\/+|\/+$/g, "");
-  const shown = app.folders.filter((name) => name.toLowerCase().includes(query.toLowerCase()));
-  document.querySelector("#folder-list").innerHTML = (query && !app.folders.includes(query)
+function openFolderActions(path) {
+  app.menuFolder = path;
+  const dialog = document.querySelector("#folder-actions");
+  dialog.querySelector("h2").textContent = path;
+  dialog.showModal();
+}
+
+// a folder's name once the folder `from` has moved to `to`
+function relocatedName(name, from, to) {
+  return name !== from && !name.startsWith(`${from}/`) ? name : [to, name.slice(from.length + 1)].filter(Boolean).join("/");
+}
+
+// Move the folder `from`, with everything inside it, to `to` ("" is the top level): a rename, a move, or, with `to`
+// the folder above, a delete that moves its content up. The dashboards inside follow, and hub.json's folders and
+// layout keep in step; where two arrangements meet, the one already in place stays.
+async function relocateFolder(from, to) {
+  for (const [slug, record] of app.metas) {
+    const folder = record.meta.folder ?? "";
+    if (relocatedName(folder, from, to) !== folder) await organise(slug, {folder: relocatedName(folder, from, to)});
+  }
+  const containers = Object.entries(app.hub.layout ?? {});
+  const layout = {};
+  for (const [container, blocks] of [...containers.filter(([name]) => relocatedName(name, from, to) === name),
+                                     ...containers.filter(([name]) => relocatedName(name, from, to) !== name)]) {
+    const key = relocatedName(container, from, to);
+    if (key in layout) continue;
+    layout[key] = {...blocks, folders: [...new Set((blocks.folders ?? []).map((item) => typeof item === "string" ? relocatedName(item, from, to) : item))]
+      .filter((item) => item !== key && item !== "")};
+  }
+  await saveHub({folders: [...new Set((app.hub.folders ?? []).map((name) => relocatedName(name, from, to)).filter(Boolean))], layout});
+  const route = parseRoute();
+  if (route.view === "folder" && relocatedName(route.value, from, to) !== route.value) {
+    const now = relocatedName(route.value, from, to);
+    location.hash = now ? `#/f/${encodeURIComponent(now)}` : "#/";
+  }
+}
+
+// A folder menu with a search bar, in "Rename, move or tag" and in a folder's "Rename or move": the folders that
+// match the search, a line, then No folder (the top level). A search that names no folder offers it as a new one.
+// picker.dataset.exclude: a folder that cannot be chosen, nor any folder inside it.
+function renderFolderPicker(picker) {
+  const chosen = picker.querySelector('input[type="hidden"]').value;
+  const query = picker.querySelector(".picker-query").value.trim().replace(/^\/+|\/+$/g, "");
+  const exclude = picker.dataset.exclude ?? "";
+  const shown = app.folders.filter((name) => name.toLowerCase().includes(query.toLowerCase())
+    && !(exclude && (name === exclude || name.startsWith(`${exclude}/`))));
+  picker.querySelector(".picker-list").innerHTML = (query && !app.folders.includes(query)
+    && !(exclude && (query === exclude || query.startsWith(`${exclude}/`)))
     ? `<button type="button" class="picker-item" role="option" data-folder="${escapeHtml(query)}" aria-selected="${chosen === query}">New folder: ${escapeHtml(query)}</button>` : "")
     + shown.map((name) => `<button type="button" class="picker-item" role="option" data-folder="${escapeHtml(name)}" aria-selected="${chosen === name}"`
       + ` style="--depth:${query ? 0 : name.split("/").length - 1}">${escapeHtml(query ? name : name.split("/").pop())}</button>`).join("")
@@ -809,7 +859,9 @@ document.addEventListener("click", async (event) => {
   const action = target.dataset.action;
   const slug = target.dataset.slug ?? target.closest(".card")?.dataset.slug ?? app.menuSlug;
   if (action === "menu") return openActions(slug);
+  if (action === "folder-menu") return openFolderActions(target.dataset.path);
   document.querySelector("#actions").close();
+  document.querySelector("#folder-actions").close();
   const meta = app.metas.get(slug)?.meta;
   if (action === "open") location.hash = `#/a/${slug}`;
   else if (action === "edit") openEditor(slug);
@@ -863,10 +915,29 @@ document.addEventListener("click", async (event) => {
     refreshUsage();
   }
   else if (action === "add-separator") editSeparator(target.dataset.block, null, "");
-  else if (action === "separator") {
-    const element = target.closest("[data-key]");
-    const item = blockItems(element.parentElement).find((other) => other?.id === element.dataset.key.slice(2));
-    editSeparator(element.parentElement.dataset.block, item.id, item.separator);
+  else if (action === "separator") openItemMenu(target.closest("[data-key]"));
+  else if (action === "folder-edit") {
+    const form = document.querySelector("#folder-form");
+    const picker = form.querySelector(".folder-picker");
+    form.label.value = app.menuFolder.split("/").pop();
+    form.parent.value = parentFolder(app.menuFolder);
+    picker.dataset.exclude = app.menuFolder;
+    picker.querySelector(".picker-query").value = "";
+    renderFolderPicker(picker);
+    document.querySelector("#folder-error").textContent = "";
+    document.querySelector("#folder-edit").showModal();
+  }
+  else if (action === "folder-delete") {
+    // what moves up a level, said before anything happens
+    const dashboards = [...app.metas.values()].filter((r) => r.meta.folder === app.menuFolder).length;
+    const folders = app.folders.filter((name) => parentFolder(name) === app.menuFolder).length;
+    const moving = [dashboards ? `${dashboards} dashboard${dashboards > 1 ? "s" : ""}` : "",
+                    folders ? `${folders} folder${folders > 1 ? "s" : ""}` : ""].filter(Boolean).join(" and ");
+    const note = document.querySelector("#folder-delete-note");
+    note.textContent = moving ? `Its ${moving} will move up to ${parentFolder(app.menuFolder) || "Home"}.` : "It is empty.";
+    note.classList.toggle("warning", Boolean(moving));
+    document.querySelector("#folder-delete h2").textContent = `Delete the folder ${app.menuFolder}?`;
+    document.querySelector("#folder-delete").showModal();
   }
 });
 
@@ -882,6 +953,24 @@ document.querySelector("#edit-form").addEventListener("submit", (event) => {
 document.querySelector("#settings-form").addEventListener("submit", (event) => {
   event.preventDefault();
   saveSettings(event.target);
+});
+
+document.querySelector("#folder-form").addEventListener("submit", (event) => {
+  if (event.submitter?.value !== "save") return;
+  const form = event.target;
+  const name = form.label.value.trim();
+  const target = [form.parent.value, name].filter(Boolean).join("/");
+  const error = !name || name.includes("/") ? "Give the folder a name, without '/'."
+    : target !== app.menuFolder && app.folders.includes(target) ? `There is already a folder ${target}.` : "";
+  if (error) {
+    event.preventDefault(); // the dialog stays open
+    document.querySelector("#folder-error").textContent = error;
+  }
+  else if (target !== app.menuFolder) relocateFolder(app.menuFolder, target);
+});
+
+document.querySelector("#folder-delete-form").addEventListener("submit", (event) => {
+  if (event.submitter?.value === "delete") relocateFolder(app.menuFolder, parentFolder(app.menuFolder));
 });
 
 document.querySelector("#separator-form").addEventListener("submit", (event) => {
@@ -916,17 +1005,20 @@ document.querySelector("#keep").addEventListener("click", () => {
 document.querySelector("#versions").addEventListener("change", (event) => chooseVersion(event.target.value));
 document.querySelector("#fullscreen").addEventListener("click", () => document.querySelector("#frame").requestFullscreen?.());
 document.querySelector("#search").addEventListener("input", renderGallery);
-document.querySelector("#folder-search").addEventListener("input", renderFolderPicker);
-document.querySelector("#folder-search").addEventListener("keydown", (event) => {
-  if (event.key !== "Enter") return;
-  event.preventDefault(); // Enter takes the first folder of the menu, instead of saving
-  document.querySelector("#folder-list .picker-item")?.click();
+document.addEventListener("input", (event) => {
+  if (event.target.matches(".picker-query")) renderFolderPicker(event.target.closest(".folder-picker"));
 });
-document.querySelector("#folder-list").addEventListener("click", (event) => {
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || !event.target.matches(".picker-query")) return;
+  event.preventDefault(); // Enter takes the first folder of the menu, instead of saving
+  event.target.closest(".folder-picker").querySelector(".picker-item")?.click();
+});
+document.addEventListener("click", (event) => {
   const choice = event.target.closest(".picker-item");
   if (!choice) return;
-  document.querySelector("#edit-form").folder.value = choice.dataset.folder;
-  renderFolderPicker();
+  const picker = choice.closest(".folder-picker");
+  picker.querySelector('input[type="hidden"]').value = choice.dataset.folder;
+  renderFolderPicker(picker);
 });
 document.querySelector("#menu").addEventListener("click", () => document.body.classList.toggle("nav-open"));
 document.querySelector("#sidebar").addEventListener("click", (event) => {
@@ -946,16 +1038,31 @@ function blockItems(block) {
     ? separators.find((item) => item.id === element.dataset.key.slice(2)) : element.dataset.key.slice(2)).filter((item) => item !== undefined);
 }
 
-// Keep a block's new order in hub.json; it is sent with the other writes
-async function saveLayout(block, items) {
-  const container = block.dataset.container;
-  const layout = {...app.hub.layout, [container]: {...app.hub.layout?.[container], [block.dataset.block]: items}};
-  app.hub = {...app.hub, layout};
+// hub.json changed on this device: kept here at once, and sent with the other writes
+async function saveHub(changes) {
+  app.hub = {...app.hub, ...changes};
   await write("state", "hub", app.hub);
-  await write("outbox", "hub.json", {patch: {layout}, message: "Organise the gallery"});
+  const queued = await read("outbox", "hub.json");
+  await write("outbox", "hub.json", {patch: {...queued?.patch, ...changes}, message: "Organise the gallery"});
   renderGallery();
   renderStatus();
   flushSoon();
+}
+
+// Keep a block's new order in hub.json's layout
+function saveLayout(block, items) {
+  const container = block.dataset.container;
+  return saveHub({layout: {...app.hub.layout, [container]: {...app.hub.layout?.[container], [block.dataset.block]: items}}});
+}
+
+// the menu of what a long press or a right-click is on: a folder, a dashboard or a separator
+function openItemMenu(item) {
+  if (item.classList.contains("folder-tile")) openFolderActions(item.dataset.folder);
+  else if (item.classList.contains("card")) openActions(item.dataset.slug);
+  else {
+    const separator = blockItems(item.parentElement).find((other) => other?.id === item.dataset.key.slice(2));
+    editSeparator(item.parentElement.dataset.block, separator.id, separator.separator);
+  }
 }
 
 function editSeparator(block, id, label) {
@@ -966,31 +1073,51 @@ function editSeparator(block, id, label) {
   dialog.showModal();
 }
 
-// A mouse drags a folder, a dashboard or a separator once it moves; a finger or a pen after a long press, so that
-// a swipe still scrolls the page. A dashboard dropped on a folder, or on a folder of the path above, moves into it.
+// A mouse drags a folder, a dashboard or a separator once it moves, and a right-click opens its menu. A finger or a
+// pen lifts it with a long press: let go and its menu opens, move and it is dragged; a swipe still scrolls the page.
+// A dashboard dropped on a folder, or on a folder of the path above, moves into it. Search results and the other
+// lists are not arranged: there a long press only opens the menu.
 document.querySelector("#gallery").addEventListener("pointerdown", (event) => {
-  const item = event.target.closest(".arranged > [data-key]");
+  const item = event.target.closest(".arranged > [data-key], .grid > .card");
   if (!item || event.button !== 0 || event.target.closest(".more")) return;
   const [x, y, mouse] = [event.clientX, event.clientY, event.pointerType === "mouse"];
-  app.drag.press = {item, mouse, x, y, pointerId: event.pointerId, timer: mouse ? null : setTimeout(() => startDrag(x, y), 450)};
+  app.drag.press = {item, mouse, x, y, pointerId: event.pointerId, lifted: false, timer: mouse ? null : setTimeout(() => {
+    app.drag.press.lifted = true;
+    item.classList.add("lifted");
+    navigator.vibrate?.(15);
+  }, 450)};
 });
 window.addEventListener("pointermove", (event) => {
   const press = app.drag.press;
   if (!press || event.pointerId !== press.pointerId) return;
   if (app.drag.active) moveDrag(event.clientX, event.clientY);
   else if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > (press.mouse ? 6 : 10)) {
-    if (press.mouse) startDrag(event.clientX, event.clientY);
+    if ((press.mouse || press.lifted) && press.item.closest(".arranged")) startDrag(event.clientX, event.clientY);
     else endDrag(false); // a finger that moves before the long press scrolls the page
   }
 });
-window.addEventListener("pointerup", (event) => { if (event.pointerId === app.drag.press?.pointerId) endDrag(true); });
+window.addEventListener("pointerup", (event) => {
+  const press = app.drag.press;
+  if (event.pointerId !== press?.pointerId) return;
+  const menu = press.lifted && !app.drag.active;
+  endDrag(true);
+  if (menu) {
+    app.drag.droppedAt = performance.now(); // the click that may follow the long press opens nothing
+    openItemMenu(press.item);
+  }
+});
 window.addEventListener("pointercancel", (event) => { if (event.pointerId === app.drag.press?.pointerId) endDrag(false); });
-// while something is dragged, a finger moves it instead of scrolling; a long press opens no menu; and the click
-// that ends a drag opens nothing
-document.addEventListener("touchmove", (event) => { if (app.drag.active) event.preventDefault(); }, {passive: false});
-document.querySelector("#gallery").addEventListener("contextmenu", (event) => { if (app.drag.press) event.preventDefault(); });
+// once lifted or dragged, a finger moves the item instead of scrolling; the browser's own menu stays closed; and the
+// click that ends a drag or a long press opens nothing
+document.addEventListener("touchmove", (event) => { if (app.drag.active || app.drag.press?.lifted) event.preventDefault(); }, {passive: false});
+document.querySelector("#gallery").addEventListener("contextmenu", (event) => {
+  const item = event.target.closest(".arranged > [data-key], .grid > .card");
+  if (!item && !app.drag.press) return;
+  event.preventDefault();
+  if (!app.drag.press) openItemMenu(item); // a right-click; a long press opens the menu when the finger lifts
+});
 document.querySelector("#gallery").addEventListener("dragstart", (event) => event.preventDefault());
-document.querySelector("#gallery").addEventListener("click", (event) => {
+document.addEventListener("click", (event) => {
   if (performance.now() - app.drag.droppedAt < 400) {
     event.preventDefault();
     event.stopPropagation();
@@ -1007,10 +1134,10 @@ function startDrag(x, y) {
   Object.assign(ghost.style, {left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px`,
                               transformOrigin: `${x - box.left}px ${y - box.top}px`});
   document.body.append(ghost);
+  item.classList.remove("lifted");
   item.classList.add("drag-source");
   app.drag.active = {item, ghost, block: item.parentElement, dx: x - box.left, dy: y - box.top, x, y, into: null,
                      order: [...item.parentElement.children].map((element) => element.dataset.key).join("\n")};
-  navigator.vibrate?.(15);
   scrollWhileDragging();
 }
 
@@ -1052,6 +1179,7 @@ function scrollWhileDragging() {
 function endDrag(drop) {
   const {press, active} = app.drag;
   clearTimeout(press?.timer);
+  press?.item.classList.remove("lifted");
   app.drag.press = null;
   app.drag.active = null;
   if (!active) return;
