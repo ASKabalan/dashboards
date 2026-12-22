@@ -227,7 +227,17 @@
     // above the comment box, which covers the bottom of the page
     const box = element.getBoundingClientRect();
     if (box.top > innerHeight * 0.4 || box.bottom < 0) element.scrollIntoView({block: "start", behavior: "smooth"});
-    send("comment-picked", {anchor: {value: selectorOf(element), text: textOf(element).slice(0, 200), tag: element.localName},
+    // an image, which has no text: its description and its file, for an agent to know it without opening the page.
+    // The file is its path in the artifact, its address when it comes from elsewhere, empty when the page holds it (data:, blob:).
+    let image = {};
+    if (element.localName === "img") {
+      const address = element.currentSrc || element.src;
+      const root = new URL("../".repeat(boot.path.split("/").length - 1) || "./", location.href).href;
+      image = {alt: element.alt.slice(0, 300),
+               file: address.startsWith(root) ? decodeURIComponent(address.slice(root.length).split(/[?#]/)[0])
+                 : /^https?:/.test(address) ? address.slice(0, 500) : ""};
+    }
+    send("comment-picked", {anchor: {value: selectorOf(element), text: textOf(element).slice(0, 200), tag: element.localName, ...image},
                             wider: Boolean(widerOf(element))});
   }
 

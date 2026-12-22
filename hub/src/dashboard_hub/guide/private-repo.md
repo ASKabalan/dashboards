@@ -13,6 +13,7 @@ artifacts/<slug>/index.html                  the page, and every file it loads, 
 artifacts/<slug>/db/<collection>/<doc>.json  page data, written by the page or by an agent
 artifacts/<slug>/assets/                     files written after publishing (a job's traces and plots)
 artifacts/<slug>/notes/<thread>.json         comment threads left in the app (below)
+artifacts/<slug>/notes/<thread>/<entry>.png  a handwritten comment or reply, and <entry>.json its strokes (below)
 ```
 
 - `<slug>` is the artifact's id: lowercase letters, digits and dashes, at most 80 characters. It never changes, even when the title does.
@@ -50,7 +51,7 @@ keep `layout` as it is.
 
 ## Comments: `notes/<thread>.json`
 
-The app writes one file per comment thread. Agents read them with `dashboard notes list` and answer with `dashboard notes reply` and `dashboard notes resolve`.
+The app writes one file per comment thread. Agents read them with `dashboard notes list` and answer with `dashboard notes reply` and `dashboard notes resolve`; `dashboard notes transcribe` stores what a handwritten entry says.
 
 ```json
 {
@@ -62,13 +63,19 @@ The app writes one file per comment thread. Agents read them with `dashboard not
              "path": "index.html", "tree": "<git id of the artifact's folder>"},
   "entries": [
     {"id": "mjgk2a1x-4f2a9c", "author": "Wassim", "at": "2026-12-22T15:00:00.000Z", "text": "the comment"},
-    {"id": "4be1c9d02a77", "author": "Claude Code", "at": "2026-12-22T15:20:00Z", "text": "a reply"}
+    {"id": "4be1c9d02a77", "author": "Claude Code", "at": "2026-12-22T15:20:00Z", "text": "a reply"},
+    {"id": "mjgk3b2y-9e1d0a", "author": "Wassim", "at": "2026-12-22T15:30:00.000Z", "text": "",
+     "ink": {"png": "notes/20261222T150000-ab12cd/mjgk3b2y-9e1d0a.png",
+             "strokes": "notes/20261222T150000-ab12cd/mjgk3b2y-9e1d0a.json", "paper": "lines"},
+     "transcript": "the handwriting, as an agent read it"}
   ]
 }
 ```
 
-- `anchor` is the element of the page `path` that the comment is on: a paragraph, a figure, a chart or any other block chosen in the app's comment mode. `value` is its CSS selector, a W3C Web Annotation CSS Selector (section 4.2.2 of the Web Annotation Data Model); `text` is the start of its text, at most 200 characters with each run of white space as one space (empty for an image or a chart); `tag` is its tag name. The app finds the element by its selector, or by its tag and text once the page has changed. `tree` is the version the comment was made on.
+- `anchor` is the element of the page `path` that the comment is on: a paragraph, a figure, a chart or any other block chosen in the app's comment mode. `value` is its CSS selector, a W3C Web Annotation CSS Selector (section 4.2.2 of the Web Annotation Data Model); `text` is the start of its text, at most 200 characters with each run of white space as one space (empty for an image or a chart); `tag` is its tag name. An image (`tag` `img`) also has `alt`, its description, and `file`, its path in the artifact (its address when it comes from elsewhere, empty when the page holds it). The app finds the element by its selector, or by its tag and text once the page has changed. `tree` is the version the comment was made on.
 - `status` is `open` or `resolved`. `entries` are the comment and its replies, oldest first. A reply adds an entry; the app merges entries by `id`, so a reply from the app and one from an agent made at the same time are both kept.
+- A comment or a reply written by hand with the app's pen card has `ink`: the paths, in the artifact's folder, of its PNG and of its strokes, and the paper it was written on (`lines`, `squares` or `blank`). Its `text` is what was typed with it, often empty. The PNG is the strokes alone on white, in their colours, cropped to them, with its long edge between 400 and 1568 pixels. The strokes file is `{width, height, paper, strokes: [{size, color, points: [[x, y, pressure, t]]}]}`: the pen's width at half pressure and its colour (`ink`, the text colour, near black in the PNG, or a hex colour), CSS pixels of the paper, the pen's pressure from 0 to 1 (0.5 for a finger or a mouse), and milliseconds from the first stroke. The app may have aligned the strokes (straightened and set on the paper's rules) after they were written.
+- `transcript` is what an agent read in a handwritten entry (`dashboard notes transcribe`), so that later readers get the text.
 
 ## Making one
 

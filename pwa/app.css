@@ -83,6 +83,45 @@ svg { width: 22px; height: 22px; fill: currentColor; }
 .entry p { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .reply { display: flex; gap: 8px; align-items: flex-end; }
 .reply textarea { min-height: 44px; padding: 10px; }
+/* the pen button: pressed while a drawing waits to go with the comment or reply */
+.pen-button { flex: none; border: 1px solid var(--hub-border); }
+.pen-button[aria-pressed="true"] { background: var(--hub-accent); border-color: var(--hub-accent); color: var(--hub-accent-fg); }
+.entry img.ink { display: block; max-width: 100%; max-height: 240px; margin-top: 4px; border: 1px solid var(--hub-border); border-radius: 8px; background: #fff; }
+/* the pen card, over the whole screen: its bar, then the paper (lines or squares with a margin, or blank) */
+#ink { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: var(--hub-bg); color: var(--hub-fg); }
+#ink[open] { display: flex; flex-direction: column; }
+#ink::backdrop { background: var(--hub-bg); }
+.ink-bar { display: grid; gap: 6px; padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top));
+           padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right));
+           border-bottom: 1px solid var(--hub-border); position: relative; }
+.ink-bar .comment-target { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ink-tools { display: flex; align-items: center; gap: 4px 6px; flex-wrap: wrap; }
+.ink-tools .icon[aria-pressed="true"] { background: var(--hub-surface-2); color: var(--hub-accent); }
+.ink-tools .divider { width: 1px; height: 26px; margin: 0 4px; background: var(--hub-border); }
+.ink-tools .icon.ink-pen { color: var(--pen-color); }
+.ink-pens { position: absolute; top: calc(100% + 4px); left: max(12px, env(safe-area-inset-left)); z-index: 1; display: grid; gap: 4px; padding: 6px;
+            border: 1px solid var(--hub-border); border-radius: var(--hub-radius); background: var(--hub-surface); box-shadow: 0 6px 24px rgb(0 0 0 / 0.18); }
+.ink-pens > div { display: flex; flex-wrap: wrap; gap: 4px; }
+.ink-pens .icon[aria-pressed="true"] { background: var(--hub-surface-2); box-shadow: inset 0 0 0 2px var(--hub-accent); }
+.ink-pens .width { width: 24px; height: var(--size); border-radius: 99px; background: var(--pen-color); }
+.ink-pens .swatch { width: 24px; height: 24px; border-radius: 50%; background: var(--color); }
+.ink-foot { display: flex; align-items: center; gap: 8px; padding: 6px 12px; padding-bottom: max(6px, env(safe-area-inset-bottom));
+            padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right));
+            border-top: 1px solid var(--hub-border); color: var(--hub-muted); }
+.segmented { display: inline-flex; }
+.segmented button { border-radius: 0; color: var(--hub-fg); }
+.segmented button:first-child { border-radius: 8px 0 0 8px; }
+.segmented button:last-child { border-radius: 0 8px 8px 0; border-left: 0; }
+.segmented button[aria-pressed="true"] { background: var(--hub-accent); border-color: var(--hub-accent); color: var(--hub-accent-fg); }
+.ink-foot [data-action="ink-align"] { color: var(--hub-fg); }
+.paper { flex: 1; position: relative; min-height: 0; overflow: hidden; touch-action: none; overscroll-behavior: none;
+         -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+         --ink-rule: color-mix(in srgb, var(--hub-accent) 28%, transparent); --ink-margin: color-mix(in srgb, var(--hub-danger) 55%, transparent);
+         --ink-margin-line: linear-gradient(90deg, transparent 63px, var(--ink-margin) 63px 65px, transparent 65px); }
+.paper[data-paper="lines"] { background: var(--ink-margin-line), repeating-linear-gradient(transparent 0 31px, var(--ink-rule) 31px 32px); }
+.paper[data-paper="squares"] { background: var(--ink-margin-line), linear-gradient(var(--ink-rule) 1px, transparent 1px) 0 0 / 20px 20px,
+                               linear-gradient(90deg, var(--ink-rule) 1px, transparent 1px) 0 0 / 20px 20px; }
+.paper canvas { position: absolute; inset: 0; width: 100%; height: 100%; color: var(--hub-fg); touch-action: none; }
 #comment-bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; padding-bottom: max(8px, env(safe-area-inset-bottom));
                border-top: 1px solid var(--hub-border); background: var(--hub-surface); }
 #comment-bar .hint { flex: 1; min-width: 0; font-size: 14px; color: var(--hub-muted); }

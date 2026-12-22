@@ -113,6 +113,11 @@ def main():
     q.add_argument("slug")
     q.add_argument("thread")
     q.add_argument("--reopen", action="store_true", help="reopen it instead")
+    q = notes_commands.add_parser("transcribe", help="store what a handwritten entry says, read from its image")
+    q.add_argument("slug")
+    q.add_argument("thread")
+    q.add_argument("entry")
+    q.add_argument("--text", required=True, help="the handwriting written out; formulas in LaTeX between $ signs")
 
     p = commands.add_parser("write", help="copy a folder over an artifact's files and delete paths, in one commit")
     p.add_argument("slug")
@@ -162,6 +167,8 @@ def main():
             result = artifacts.notes_reply(args.slug, args.thread, args.text, args.author)
         elif args.command == "notes" and args.notes_command == "resolve":
             result = artifacts.notes_resolve(args.slug, args.thread, args.reopen)
+        elif args.command == "notes" and args.notes_command == "transcribe":
+            result = artifacts.notes_transcribe(args.slug, args.thread, args.entry, args.text)
         elif args.command == "write":
             result = artifacts.write_files(args.slug, args.source_dir, args.delete, args.message)
         else:

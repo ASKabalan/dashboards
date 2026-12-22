@@ -516,8 +516,11 @@ def notes_list(slug: str, status: str = "open") -> list:
 
     status: 'open' (the default), 'resolved' or 'all'. Returns [{id, status, created, anchor, entries}]: anchor is
     the element of the page `path` that the comment is on, {type: 'CssSelector', value, text, tag, path, tree}: value
-    is its CSS selector, text the start of its text (empty for an image or a chart), tag its tag name. entries are the
-    comment and its replies, {id, author, at, text}, oldest first. Answer with notes_reply; notes_resolve once it is dealt with.
+    is its CSS selector, text the start of its text (empty for an image or a chart), tag its tag name; an image also
+    has alt, its description, and file, its path in the artifact. entries are the comment and its replies,
+    {id, author, at, text}, oldest first. A handwritten entry also has ink, its files, and image, the path of its PNG
+    on this machine (null until the app has sent it): read the handwriting there, unless the entry has a transcript
+    already, and store it with notes_transcribe. Answer with notes_reply; notes_resolve once it is dealt with.
     """
     if status not in ("open", "resolved", "all"):
         raise HubError("status is 'open', 'resolved' or 'all'")
@@ -525,9 +528,16 @@ def notes_list(slug: str, status: str = "open") -> list:
     clone = ensure_clone(config)
     with locked(clone):
         pull(clone)
-        if not (clone / "artifacts" / slug / "artifact.json").exists():
+        folder = clone / "artifacts" / slug
+        if not (folder / "artifact.json").exists():
             raise HubError(f"There is no artifact {slug!r}. List them with list_artifacts.")
-        threads = [json.loads(p.read_text()) for p in sorted((clone / "artifacts" / slug / "notes").glob("*.json"))]
+        threads = [json.loads(p.read_text()) for p in sorted((folder / "notes").glob("*.json"))]
+    notes = (folder / "notes").resolve()
+    for thread in threads:
+        for entry in thread.get("entries", []):
+            if entry.get("ink"):
+                png = (folder / str(entry["ink"].get("png", ""))).resolve()
+                entry["image"] = str(png) if png.is_relative_to(notes) and png.is_file() else None
     return [t for t in threads if status == "all" or t.get("status", "open") == status]
 
 
@@ -573,6 +583,33 @@ def notes_resolve(slug: str, thread: str, reopen: bool = False) -> dict:
         commit = commit_and_push(clone, config, [str(path.relative_to(clone))],
                                  f"Comment {slug}: {'reopen' if reopen else 'resolve'} {thread}")
     return {"slug": slug, "thread": thread, "status": status, "commit": commit}
+
+
+def notes_transcribe(slug: str, thread: str, entry: str, text: str) -> dict:
+    """Store what a handwritten comment or reply says, read from its image (notes_list), as the entry's transcript.
+
+    Later readers of the comments then get the text and need not read the image again. thread and entry: the ids from
+    notes_list. text: the handwriting written out as it is, line by line; formulas in LaTeX between $ signs.
+    """
+    if not DOC_ID.fullmatch(thread) or not DOC_ID.fullmatch(entry):
+        raise HubError("thread and entry are the ids of a thread and of one of its entries, from notes_list")
+    if not text.strip():
+        raise HubError("text must not be empty")
+    config = load_config()
+    clone = ensure_clone(config)
+    with locked(clone):
+        pull(clone)
+        path = clone / "artifacts" / slug / "notes" / f"{thread}.json"
+        if not path.exists():
+            raise HubError(f"{slug} has no comment thread {thread!r}. List them with notes_list.")
+        data = json.loads(path.read_text())
+        written = [e for e in data.get("entries", []) if e.get("id") == entry and e.get("ink")]
+        if not written:
+            raise HubError(f"Thread {thread!r} has no handwritten entry {entry!r}. List them with notes_list.")
+        written[0]["transcript"] = text.strip()
+        path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        commit = commit_and_push(clone, config, [str(path.relative_to(clone))], f"Comment {slug}: transcribe {entry}")
+    return {"slug": slug, "thread": thread, "entry": entry, "commit": commit}
 
 
 def write_files(slug: str, source_dir: str, delete: list[str] | None = None, message: str | None = None) -> dict:

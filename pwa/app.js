@@ -39,8 +39,16 @@ const app = {
   notes: null,             // the open dashboard's comments: {slug, threads: Map id -> thread, found: ids the page found, or null}
   commenting: false,       // comment mode: a tap in the page chooses what to comment on (the comment button)
   listOpen: false,         // the list of all comments is open
-  picked: null,            // what was chosen in the page for a new comment: {anchor: {value, text, tag}, wider}
+  picked: null,            // what was chosen in the page for a new comment: {anchor: {value, text, tag, alt?, file?}, wider}
   thread: null,            // the id of the comment shown in the comment box
+  // the drawing of the pen card, for the comment or reply of the comment box: strokes {size, color, points: [[x, y, pressure, t]]},
+  // the strokes before each change (undo), the eraser, the stroke being drawn, the time of the first stroke, whether a pen
+  // was seen (palm rejection), the paper's size in CSS pixels, the strokes not aligned yet and the timer that aligns them,
+  // and the colour of "ink" on the screen. Kept on the device (settings "ink"): the paper, the alignment ("auto" or
+  // "manual"), and the pen's width and colour ("ink", the text colour, or a hex colour).
+  ink: {strokes: [], history: [], eraser: false, active: null, start: null, penSeen: false, width: 0, height: 0, pending: [], alignTimer: null,
+        screenInk: "", paper: "lines", align: "auto", size: 2.5, color: "ink"},
+  inkSources: new Map(),   // path of a handwritten note's PNG -> the address the app shows it from
 };
 
 function escapeHtml(text) {
@@ -233,7 +241,8 @@ async function flushOutbox() {
   app.flushing = true;
   let sent = 0;
   try {
-    for (const [path, item] of await entries("outbox")) {
+    // a thread goes after the files it points to (a handwritten note's PNG and strokes), so that it is never read without them
+    for (const [path, item] of (await entries("outbox")).sort(([, a], [, b]) => Boolean(a.thread) - Boolean(b.thread))) {
       const url = `contents/${encodePath(path)}`;
       let current = null;
       try {
@@ -241,12 +250,14 @@ async function flushOutbox() {
       } catch (error) {
         if (error.status !== 404) throw error;
       }
-      const content = item.thread ? `${JSON.stringify(mergeThread(current ? JSON.parse(decodeBase64(current.content)) : null, item.thread), null, 2)}\n`
+      // the new content: base64 already for a binary file (item.base64), else text; null deletes the file
+      const content = item.base64 !== undefined ? null
+        : item.thread ? `${JSON.stringify(mergeThread(current ? JSON.parse(decodeBase64(current.content)) : null, item.thread), null, 2)}\n`
         : item.patch ? (current ? `${JSON.stringify({...JSON.parse(decodeBase64(current.content)), ...item.patch}, null, 2)}\n` : null)
         : item.content;
       let saved = null;
-      if (content !== null) {
-        saved = await (await github(app.settings, url, {method: "PUT", body: {message: item.message, content: base64(content),
+      if (item.base64 !== undefined || content !== null) {
+        saved = await (await github(app.settings, url, {method: "PUT", body: {message: item.message, content: item.base64 ?? base64(content),
           branch: app.settings.branch, ...(current ? {sha: current.sha} : {})}})).json();
       } else if (current) {
         await github(app.settings, url, {method: "DELETE", body: {message: item.message, sha: current.sha, branch: app.settings.branch}});
@@ -707,7 +718,9 @@ async function answerPage(message) {
     // an element tapped in comment mode: the comment box opens on it
     const anchor = message.anchor;
     if (!app.commenting || typeof anchor?.value !== "string") return null;
-    app.picked = {anchor: {value: anchor.value.slice(0, 2000), text: String(anchor.text ?? "").slice(0, 200), tag: String(anchor.tag ?? "").slice(0, 40)},
+    if (!app.picked) resetInk(); // a new comment box; Wider, or another element for the same comment, keeps the drawing
+    app.picked = {anchor: {value: anchor.value.slice(0, 2000), text: String(anchor.text ?? "").slice(0, 200), tag: String(anchor.tag ?? "").slice(0, 40),
+                           ...(typeof anchor.alt === "string" ? {alt: anchor.alt.slice(0, 300), file: String(anchor.file ?? "").slice(0, 500)} : {})},
                   wider: Boolean(message.wider)};
     app.thread = null;
     renderComments();
@@ -717,6 +730,7 @@ async function answerPage(message) {
   if (message.op === "comment-open") {
     // a comment's marker tapped: the comment and its replies in the comment box
     if (!app.commenting || !app.notes?.threads.has(message.id)) return null;
+    if (app.thread !== message.id) resetInk();
     app.thread = message.id;
     app.picked = null;
     renderComments();
@@ -835,7 +849,7 @@ function sendAnchors() {
     .filter((t) => t.anchor?.type === "CssSelector" && t.anchor.path === viewing.page)
     .map((t) => ({id: t.id, value: t.anchor.value, text: t.anchor.text ?? "", tag: t.anchor.tag ?? "", open: t.status !== "resolved",
                   initial: String(t.entries?.[0]?.author ?? "?").trim().charAt(0).toUpperCase(),
-                  title: `${t.entries?.[0]?.author ?? ""}: ${t.entries?.[0]?.text ?? ""}`.slice(0, 200)}));
+                  title: `${t.entries?.[0]?.author ?? ""}: ${t.entries?.[0]?.text || (t.entries?.[0]?.ink ? "Handwritten note" : "")}`.slice(0, 200)}));
   document.querySelector("#frame").contentWindow.postMessage({hub: 1, event: "comments", anchors}, location.origin);
 }
 
@@ -846,10 +860,11 @@ function setCommenting(on) {
   renderComments();
 }
 
-// The comment box closed: the element chosen in the page is let go
+// The comment box closed: the element chosen in the page is let go, and the drawing of the pen card with it
 function closeCommentBox() {
   app.picked = null;
   app.thread = null;
+  resetInk();
   document.querySelector("#frame").contentWindow.postMessage({hub: 1, event: "comment-pick", action: "clear"}, location.origin);
   renderComments();
 }
@@ -875,7 +890,7 @@ function commentRow(thread) {
   const replies = (thread.entries?.length ?? 1) - 1;
   return `<button type="button" class="comment-row" data-action="comment-show" data-thread="${escapeHtml(thread.id)}">`
     + `<span class="comment-target">${escapeHtml(describeTarget(thread.anchor) + placeOfComment(thread))}</span>`
-    + `<span class="text"><strong>${escapeHtml(first?.author ?? "")}</strong> ${escapeHtml(first?.text ?? "")}</span>`
+    + `<span class="text"><strong>${escapeHtml(first?.author ?? "")}</strong> ${escapeHtml(first?.text || (first?.ink ? "Handwritten note" : ""))}</span>`
     + `<span class="entry-head">${escapeHtml(whenText(first?.at))}${replies ? ` · ${replies} ${replies === 1 ? "reply" : "replies"}` : ""}</span></button>`;
 }
 
@@ -906,10 +921,17 @@ function renderComments() {
   thread.hidden = !shown;
   if (shown) {
     thread.querySelector(".comment-target").textContent = describeTarget(shown.anchor) + placeOfComment(shown);
-    thread.querySelector(".entries").innerHTML = (shown.entries ?? []).map((e) => `<div class="entry"><div class="entry-head"><strong>${escapeHtml(e.author)}</strong>`
-      + ` · ${escapeHtml(whenText(e.at))}</div><p>${escapeHtml(e.text)}</p></div>`).join("");
+    // a handwritten entry shows its PNG (showInk), with its typed text when it has some
+    thread.querySelector(".entries").innerHTML = (shown.entries ?? []).map((e) => {
+      const png = e.ink?.png ? `artifacts/${viewing.slug}/${e.ink.png}` : null;
+      return `<div class="entry"><div class="entry-head"><strong>${escapeHtml(e.author)}</strong> · ${escapeHtml(whenText(e.at))}</div>`
+        + `${e.text || !png ? `<p>${escapeHtml(e.text)}</p>` : ""}`
+        + `${png ? `<img class="ink" alt="Handwritten note" data-ink="${escapeHtml(png)}"${app.inkSources.has(png) ? ` src="${escapeHtml(app.inkSources.get(png))}"` : ""}>` : ""}</div>`;
+    }).join("");
+    for (const image of thread.querySelectorAll("img[data-ink]:not([src])")) showInk(image);
     thread.querySelector("[data-action='comment-status']").textContent = shown.status === "resolved" ? "Reopen" : "Resolve";
   }
+  renderInk();
   // the list: the open comments, then the resolved ones, folded
   const list = document.querySelector("#comments");
   list.hidden = !app.commenting || !app.listOpen;
@@ -917,6 +939,221 @@ function renderComments() {
   const unfolded = list.querySelector("details")?.open;
   document.querySelector("#comment-list").innerHTML = (open.length ? open.map(commentRow).join("") : '<p class="hint">No open comments.</p>')
     + (resolved.length ? `<details${unfolded ? " open" : ""}><summary>Resolved (${resolved.length})</summary>${resolved.map(commentRow).join("")}</details>` : "");
+}
+
+// ---- handwritten notes ------------------------------------------------------------------------------------------
+// The pen card: a paper over the whole screen, to write a comment or a reply by hand (S Pen, finger or mouse). A drawing
+// is strokes {size, color, points} of points [x, y, pressure, t] in CSS pixels of the paper and milliseconds from its
+// first stroke. It waits in the comment box until the comment or reply is sent, so closing the card (Close, Escape, the
+// back gesture) loses nothing; Cancel in the comment box discards it. Sent, it is two files beside the thread,
+// notes/<thread>/<entry>.png and .json, and the entry's ink: {png, strokes, paper}.
+// Alignment straightens what was written and sets it on the paper's rules, by geometry alone (the app runs no model):
+// Auto aligns 2 s after the pen last left the paper, Manual when Align now is pressed; Undo takes an alignment back.
+
+const INK_LINE = 32; // the height of a line of handwriting, in CSS pixels: the spacing of the lined paper's rules
+const INK_RULES = {lines: {step: 32, offset: 31.5}, squares: {step: 20, offset: 0.5}}; // the rules app.css draws: y = offset + k step
+
+// A stroke on a canvas in its colour ("ink": the colour given), each segment as wide as the pen pressed at its two ends
+// (a mouse or a finger: half pressure): from 0.4 to 1.6 times the stroke's size
+function drawStroke(context, stroke, ink) {
+  context.strokeStyle = context.fillStyle = stroke.color === "ink" ? ink : stroke.color;
+  const [first, ...rest] = stroke.points;
+  if (!rest.length) {
+    context.beginPath();
+    context.arc(first[0], first[1], stroke.size * (0.4 + first[2] * 1.2) / 2, 0, 2 * Math.PI);
+    context.fill();
+    return;
+  }
+  context.lineCap = "round";
+  let previous = first;
+  for (const point of rest) {
+    context.lineWidth = stroke.size * (0.4 + (previous[2] + point[2]) * 0.6);
+    context.beginPath();
+    context.moveTo(previous[0], previous[1]);
+    context.lineTo(point[0], point[1]);
+    context.stroke();
+    previous = point;
+  }
+}
+
+// The pen card's canvas at the paper's size, in device pixels, with every stroke
+function redrawInk() {
+  const canvas = document.querySelector("#ink canvas");
+  const ratio = devicePixelRatio || 1;
+  app.ink.width = canvas.clientWidth;
+  app.ink.height = canvas.clientHeight;
+  canvas.width = Math.round(canvas.clientWidth * ratio);
+  canvas.height = Math.round(canvas.clientHeight * ratio);
+  const context = canvas.getContext("2d");
+  context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  app.ink.screenInk = getComputedStyle(canvas).color;
+  for (const stroke of app.ink.strokes) drawStroke(context, stroke, app.ink.screenInk);
+}
+
+// The pen card's controls, and the comment box's pen buttons: pressed while a drawing waits to go with the comment or reply
+function renderInk() {
+  const ink = app.ink;
+  const dialog = document.querySelector("#ink");
+  dialog.querySelector(".paper").dataset.paper = ink.paper;
+  dialog.style.setProperty("--pen-color", ink.color === "ink" ? "var(--hub-fg)" : ink.color);
+  for (const button of dialog.querySelectorAll("[data-action='ink-paper']")) button.setAttribute("aria-pressed", String(button.dataset.paper === ink.paper));
+  dialog.querySelector("[data-action='ink-pen']").setAttribute("aria-pressed", String(!ink.eraser));
+  dialog.querySelector("[data-action='ink-pen']").setAttribute("aria-expanded", String(!dialog.querySelector(".ink-pens").hidden));
+  for (const button of dialog.querySelectorAll("[data-action='ink-size']")) button.setAttribute("aria-pressed", String(Number(button.dataset.size) === ink.size));
+  for (const button of dialog.querySelectorAll("[data-action='ink-color']")) button.setAttribute("aria-pressed", String(button.dataset.color === ink.color));
+  dialog.querySelector("[data-action='ink-eraser']").setAttribute("aria-pressed", String(ink.eraser));
+  dialog.querySelector("[data-action='ink-undo']").disabled = !ink.history.length;
+  dialog.querySelector("[data-action='ink-send']").disabled = !ink.strokes.length;
+  for (const button of dialog.querySelectorAll("[data-action='ink-align-mode']")) button.setAttribute("aria-pressed", String(button.dataset.align === ink.align));
+  dialog.querySelector("[data-action='ink-align']").hidden = ink.align !== "manual";
+  dialog.querySelector("[data-action='ink-align']").disabled = !ink.pending.some((stroke) => ink.strokes.includes(stroke));
+  for (const form of [document.querySelector("#comment-new"), document.querySelector("#comment-reply")]) {
+    form.querySelector("[data-action='ink-open']").setAttribute("aria-pressed", String(ink.strokes.length > 0));
+    form.text.required = !ink.strokes.length; // a drawing goes without typed text
+  }
+}
+
+// A new comment box starts with no drawing; the paper, the alignment and the pen chosen, and whether a pen was seen, stay
+function resetInk() {
+  clearTimeout(app.ink.alignTimer);
+  Object.assign(app.ink, {strokes: [], history: [], eraser: false, active: null, start: null, pending: []});
+  document.querySelector("#ink .ink-pens").hidden = true;
+  renderInk();
+}
+
+// the paper, the alignment and the pen chosen stay on this device for the next drawing
+function keepInkSettings() {
+  write("settings", "ink", {paper: app.ink.paper, align: app.ink.align, size: app.ink.size, color: app.ink.color});
+}
+
+// a point of a stroke: where the event is on the paper, the pen's pressure (a mouse or a finger: half), and when
+function inkPoint(event) {
+  return [Math.round((event.clientX - app.ink.active.left) * 10) / 10, Math.round((event.clientY - app.ink.active.top) * 10) / 10,
+          event.pointerType === "pen" ? Math.round(event.pressure * 100) / 100 : 0.5, Math.round(event.timeStamp - app.ink.start)];
+}
+
+// The eraser at a point of the paper: the strokes that pass within its reach are taken out whole
+function eraseAt(x, y) {
+  const kept = app.ink.strokes.filter((stroke) => !stroke.points.some((point, i) => {
+    const [x0, y0] = stroke.points[Math.max(i - 1, 0)];
+    const [x1, y1] = point;
+    // the distance from (x, y) to the segment from (x0, y0) to (x1, y1)
+    const length = (x1 - x0) ** 2 + (y1 - y0) ** 2;
+    const along = length ? Math.max(0, Math.min(1, ((x - x0) * (x1 - x0) + (y - y0) * (y1 - y0)) / length)) : 0;
+    return Math.hypot(x - x0 - along * (x1 - x0), y - y0 - along * (y1 - y0)) <= 12 + stroke.size;
+  }));
+  if (kept.length === app.ink.strokes.length) return;
+  if (!app.ink.active.erased) app.ink.history.push(app.ink.strokes); // one sweep of the eraser, one undo
+  app.ink.active.erased = true;
+  app.ink.strokes = kept;
+  redrawInk();
+}
+
+function median(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  return (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.ceil((sorted.length - 1) / 2)]) / 2;
+}
+
+// Aligns the strokes written since the last alignment, and says whether any moved. They are read as lines of
+// handwriting in the order they were written: a stroke goes on the line of the stroke before it when it sits level with
+// that line's strokes beside it (a dot or an accent above, a comma or a descender below, within 0.75 and 0.6 of a line);
+// else on another line it sits level with; else it starts a line (the next line: back to the left and a line lower).
+// Each line is turned straight about its centre by the least-squares slope of its points, and on lined or squared paper
+// moved so that its baseline (the median of its strokes' lowest points) is on the nearest rule. A line shorter than four
+// lines of handwriting is too short to measure its slant, and one tilted more than 15 degrees is tilted on purpose:
+// those are not turned. A line taller than two lines of handwriting once straight is a drawing, and stays as it is. A
+// baseline more than 0.3 of a rule step from the nearest rule is no sure guess, and is not moved.
+function alignInk() {
+  const ink = app.ink;
+  clearTimeout(ink.alignTimer);
+  const strokes = ink.pending.filter((stroke) => ink.strokes.includes(stroke));
+  ink.pending = [];
+  const lines = []; // each a list of {stroke, left, top, right, bottom, middle}
+  let current = null; // the line of the stroke before
+  for (const stroke of strokes) {
+    let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const [x, y] of stroke.points) [left, top, right, bottom] = [Math.min(left, x), Math.min(top, y), Math.max(right, x), Math.max(bottom, y)];
+    const box = {stroke, left, top, right, bottom, middle: (top + bottom) / 2};
+    current = (current ? [current, ...lines.filter((line) => line !== current).reverse()] : []).find((line) => {
+      // the line's height where the stroke is: the middles of its strokes beside it, else of its last stroke
+      const beside = line.filter((other) => other.left < box.right + INK_LINE && other.right > box.left - INK_LINE);
+      const offset = box.middle - median((beside.length ? beside : [line.at(-1)]).map((other) => other.middle));
+      return offset > -0.75 * INK_LINE && offset < 0.6 * INK_LINE;
+    });
+    if (!current) lines.push(current = []);
+    current.push(box);
+  }
+  const rules = INK_RULES[ink.paper]; // none on blank paper
+  const moved = new Map();
+  for (const line of lines) {
+    const [left, right] = [Math.min(...line.map((box) => box.left)), Math.max(...line.map((box) => box.right))];
+    const points = line.flatMap((box) => box.stroke.points);
+    const meanX = points.reduce((sum, point) => sum + point[0], 0) / points.length;
+    const meanY = points.reduce((sum, point) => sum + point[1], 0) / points.length;
+    const slant = Math.atan(points.reduce((sum, point) => sum + (point[0] - meanX) * (point[1] - meanY), 0)
+                            / points.reduce((sum, point) => sum + (point[0] - meanX) ** 2, 0));
+    const angle = right - left > 4 * INK_LINE && Math.abs(slant) <= Math.PI / 12 ? slant : 0;
+    const turned = line.map((box) => box.stroke.points.map(([x, y, pressure, t]) =>
+      [meanX + (x - meanX) * Math.cos(angle) + (y - meanY) * Math.sin(angle), meanY - (x - meanX) * Math.sin(angle) + (y - meanY) * Math.cos(angle), pressure, t]));
+    const bottoms = turned.map((stroke) => Math.max(...stroke.map((point) => point[1])));
+    if (Math.max(...bottoms) - Math.min(...turned.map((stroke) => Math.min(...stroke.map((point) => point[1])))) > 2 * INK_LINE) continue;
+    const baseline = median(bottoms);
+    const rule = rules ? rules.offset + rules.step * Math.round((baseline - rules.offset) / rules.step) : baseline;
+    const shift = rules && Math.abs(rule - baseline) <= 0.3 * rules.step ? rule - baseline : 0;
+    if (Math.abs(angle) * (right - left) < 1 && Math.abs(shift) < 0.5) continue; // already straight and on its rule
+    line.forEach((box, i) => moved.set(box.stroke, {...box.stroke, points: turned[i].map(([x, y, pressure, t]) =>
+      [Math.round(x * 10) / 10, Math.round((y + shift) * 10) / 10, pressure, t])}));
+  }
+  if (!moved.size) return false;
+  ink.history.push(ink.strokes);
+  ink.strokes = ink.strokes.map((stroke) => moved.get(stroke) ?? stroke);
+  return true;
+}
+
+// A drawing sent with a comment or a reply, beside its thread: the strokes as drawn, and a PNG for agents to read. The PNG
+// is the strokes alone on white, in their colours ("ink" near black), cropped to them with a margin; its long edge is between 400 and 1568 pixels, the most a
+// model reads without downscaling it (platform.claude.com/docs/en/build-with-claude/vision, "Resolution and token cost").
+async function saveInk(slug, thread, entry, drawing) {
+  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const stroke of drawing.strokes) {
+    for (const [x, y] of stroke.points) {
+      [left, top] = [Math.min(left, x - stroke.size), Math.min(top, y - stroke.size)];
+      [right, bottom] = [Math.max(right, x + stroke.size), Math.max(bottom, y + stroke.size)];
+    }
+  }
+  const [width, height] = [right - left + 32, bottom - top + 32];
+  const scale = Math.min(1568 / Math.max(width, height), Math.max(1, 400 / Math.max(width, height)));
+  const canvas = new OffscreenCanvas(Math.ceil(width * scale), Math.ceil(height * scale));
+  const context = canvas.getContext("2d");
+  context.fillStyle = "#fff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.setTransform(scale, 0, 0, scale, (16 - left) * scale, (16 - top) * scale);
+  for (const stroke of drawing.strokes) drawStroke(context, stroke, "#111");
+  const png = await canvas.convertToBlob({type: "image/png"});
+  const folder = `notes/${thread}`;
+  await write("outbox", `artifacts/${slug}/${folder}/${entry}.png`,
+              {base64: base64(new Uint8Array(await png.arrayBuffer())), message: `Comment ${slug}: handwriting ${entry}`});
+  await write("outbox", `artifacts/${slug}/${folder}/${entry}.json`,
+              {content: `${JSON.stringify({width: drawing.width, height: drawing.height, paper: drawing.paper, strokes: drawing.strokes})}\n`,
+               message: `Comment ${slug}: strokes of ${entry}`});
+  return {png: `${folder}/${entry}.png`, strokes: `${folder}/${entry}.json`, paper: drawing.paper};
+}
+
+// A handwritten note's PNG in the comment box: from this device until it is sent, then from GitHub (cached by its blob id)
+async function showInk(image) {
+  const path = image.dataset.ink;
+  try {
+    if (!app.inkSources.has(path)) {
+      const queued = await read("outbox", path);
+      const file = app.tree?.entries.find((e) => e.path === path && e.type === "blob");
+      if (!queued?.base64 && !file) return; // neither sent nor on this device: shown after the next sync
+      app.inkSources.set(path, queued?.base64 ? `data:image/png;base64,${queued.base64}`
+        : URL.createObjectURL(await (await blob(app.settings, file.sha)).blob()));
+    }
+    image.src = app.inkSources.get(path);
+  } catch {
+    // GitHub out of reach: the note shows once it can be fetched
+  }
 }
 
 // ---- settings -----------------------------------------------------------------------------------------------
@@ -1071,6 +1308,7 @@ document.addEventListener("click", async (event) => {
   }
   else if (action === "comment-show") {
     // a comment chosen in the list: its element shown in the page, the comment in the comment box
+    if (app.thread !== target.dataset.thread) resetInk();
     app.thread = target.dataset.thread;
     app.picked = null;
     document.querySelector("#frame").contentWindow.postMessage({hub: 1, event: "comment-focus", id: app.thread}, location.origin);
@@ -1084,6 +1322,62 @@ document.addEventListener("click", async (event) => {
   else if (action === "comment-status") {
     const status = app.notes.threads.get(app.thread).status === "resolved" ? "open" : "resolved";
     saveThread(app.viewing.slug, {id: app.thread, status}, `Comment ${app.viewing.slug}: ${status === "open" ? "reopen" : "resolve"} ${app.thread}`);
+  }
+  else if (action === "ink-open") {
+    // the pen card over the whole screen, for the comment or the reply of the comment box, what it is on named at its top
+    const dialog = document.querySelector("#ink");
+    dialog.querySelector(".comment-target").textContent = describeTarget(app.picked?.anchor ?? app.notes?.threads.get(app.thread)?.anchor);
+    dialog.querySelector("[data-action='ink-send']").textContent = app.picked ? "Comment" : "Send";
+    dialog.showModal();
+    redrawInk();
+    renderInk();
+  }
+  else if (action === "ink-paper") {
+    app.ink.paper = target.dataset.paper;
+    keepInkSettings();
+    renderInk();
+  }
+  else if (action === "ink-pen") {
+    // the pen again after the eraser, and its menu of widths and colours opened or closed
+    app.ink.eraser = false;
+    document.querySelector("#ink .ink-pens").hidden = !document.querySelector("#ink .ink-pens").hidden;
+    renderInk();
+  }
+  else if (action === "ink-size") {
+    app.ink.size = Number(target.dataset.size);
+    keepInkSettings();
+    renderInk();
+  }
+  else if (action === "ink-color") {
+    app.ink.color = target.dataset.color;
+    keepInkSettings();
+    renderInk();
+  }
+  else if (action === "ink-eraser") {
+    app.ink.eraser = !app.ink.eraser;
+    document.querySelector("#ink .ink-pens").hidden = true;
+    renderInk();
+  }
+  else if (action === "ink-undo" && app.ink.history.length) {
+    app.ink.strokes = app.ink.history.pop();
+    redrawInk();
+    renderInk();
+  }
+  else if (action === "ink-align-mode") {
+    app.ink.align = target.dataset.align;
+    clearTimeout(app.ink.alignTimer); // in Manual, what was written waits for Align now
+    keepInkSettings();
+    renderInk();
+  }
+  else if (action === "ink-align") {
+    if (alignInk()) redrawInk();
+    renderInk();
+  }
+  else if (action === "ink-close") document.querySelector("#ink").close();
+  else if (action === "ink-send") {
+    if (app.ink.align === "auto") alignInk(); // what was written in the last 2 s goes aligned too
+    document.querySelector("#ink").close();
+    document.querySelector(app.picked ? "#comment-new" : "#comment-reply").requestSubmit();
   }
   else if (action === "theme") {
     app.theme = currentTheme() === "dark" ? "light" : "dark";
@@ -1211,28 +1505,117 @@ document.querySelector("#forget").addEventListener("click", async () => {
   showToast("The token and every downloaded file were removed from this device.");
 });
 
-document.querySelector("#comment-new").addEventListener("submit", (event) => {
+// A comment or a reply: its typed text, its drawing from the pen card, or both. The comment box is emptied before the
+// drawing's PNG is made, so a second tap sends nothing twice.
+document.querySelector("#comment-new").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.target;
   const viewing = app.viewing;
   const text = form.text.value.trim();
-  if (!viewing || !app.picked || !text) return;
+  if (!viewing || !app.picked || (!text && !app.ink.strokes.length)) return;
   const at = new Date().toISOString();
+  const entry = newEntry(text);
   const thread = {id: `${at.replace(/[-:]/g, "").slice(0, 15)}-${crypto.randomUUID().slice(0, 6)}`, status: "open", created: at,
                   anchor: {type: "CssSelector", ...app.picked.anchor, path: viewing.page ?? viewing.path, tree: viewing.tree},
-                  entries: [newEntry(text)]};
+                  entries: [entry]};
+  const drawing = app.ink.strokes.length ? {strokes: app.ink.strokes, paper: app.ink.paper, width: app.ink.width, height: app.ink.height} : null;
   form.reset();
   closeCommentBox();
-  saveThread(viewing.slug, thread, `Comment ${viewing.slug}: ${text.split("\n")[0].slice(0, 60)}`);
+  if (drawing) entry.ink = await saveInk(viewing.slug, thread.id, entry.id, drawing);
+  saveThread(viewing.slug, thread, `Comment ${viewing.slug}: ${text ? text.split("\n")[0].slice(0, 60) : "handwritten note"}`);
 });
 
-document.querySelector("#comment-reply").addEventListener("submit", (event) => {
+document.querySelector("#comment-reply").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.target;
+  const viewing = app.viewing;
+  const thread = app.thread;
   const text = form.text.value.trim();
-  if (!app.viewing || !app.thread || !text) return;
+  if (!viewing || !thread || (!text && !app.ink.strokes.length)) return;
+  const entry = newEntry(text);
+  const drawing = app.ink.strokes.length ? {strokes: app.ink.strokes, paper: app.ink.paper, width: app.ink.width, height: app.ink.height} : null;
   form.reset();
-  saveThread(app.viewing.slug, {id: app.thread, entries: [newEntry(text)]}, `Comment ${app.viewing.slug}: reply to ${app.thread}`);
+  resetInk();
+  if (drawing) entry.ink = await saveInk(viewing.slug, thread, entry.id, drawing);
+  saveThread(viewing.slug, {id: thread, entries: [entry]}, `Comment ${viewing.slug}: reply to ${thread}`);
+});
+
+// The pen card: a stroke follows the pen, finger or mouse pressed on the paper. Once a pen has been seen on or above
+// the paper (an S Pen hovering counts), touches are the hand resting on the screen and draw nothing (palm rejection);
+// a stroke that a hand began before the pen came is taken back. Pointer events: developer.mozilla.org/docs/Web/API/Pointer_events
+const inkCanvas = document.querySelector("#ink canvas");
+inkCanvas.addEventListener("pointerover", (event) => {
+  if (event.pointerType === "pen") app.ink.penSeen = true;
+});
+inkCanvas.addEventListener("pointerdown", (event) => {
+  const ink = app.ink;
+  if (event.pointerType === "pen") {
+    ink.penSeen = true;
+    if (ink.active?.touch) {
+      if (ink.active.stroke || ink.active.erased) ink.strokes = ink.history.pop();
+      ink.active = null;
+      redrawInk();
+    }
+  }
+  if (ink.active || event.button !== 0 || (event.pointerType === "touch" && ink.penSeen)) return;
+  event.preventDefault();
+  clearTimeout(ink.alignTimer);
+  document.querySelector("#ink .ink-pens").hidden = true;
+  inkCanvas.setPointerCapture(event.pointerId);
+  const box = inkCanvas.getBoundingClientRect();
+  ink.start ??= event.timeStamp;
+  ink.active = {id: event.pointerId, touch: event.pointerType === "touch", left: box.left, top: box.top, stroke: null, erased: false};
+  const point = inkPoint(event);
+  if (ink.eraser) {
+    eraseAt(point[0], point[1]);
+    return;
+  }
+  ink.history.push(ink.strokes);
+  ink.active.stroke = {size: ink.size, color: ink.color, points: [point]};
+  ink.strokes = [...ink.strokes, ink.active.stroke];
+  ink.pending.push(ink.active.stroke);
+  drawStroke(inkCanvas.getContext("2d"), ink.active.stroke, ink.screenInk);
+});
+inkCanvas.addEventListener("pointermove", (event) => {
+  const active = app.ink.active;
+  if (event.pointerType === "pen") app.ink.penSeen = true;
+  if (!active || event.pointerId !== active.id) return;
+  // every position the pen reported since the last event, for a smooth line (getCoalescedEvents is not in every browser)
+  const coalesced = event.getCoalescedEvents?.() ?? [];
+  for (const each of coalesced.length ? coalesced : [event]) {
+    const point = inkPoint(each);
+    if (!active.stroke) {
+      eraseAt(point[0], point[1]);
+      continue;
+    }
+    const previous = active.stroke.points.at(-1);
+    active.stroke.points.push(point);
+    drawStroke(inkCanvas.getContext("2d"), {...active.stroke, points: [previous, point]}, app.ink.screenInk);
+  }
+});
+// Auto: the strokes are aligned 2 s after the pen (or the eraser) last left the paper; a stroke begun before then waits with them
+for (const type of ["pointerup", "pointercancel"]) {
+  inkCanvas.addEventListener(type, (event) => {
+    if (app.ink.active?.id !== event.pointerId) return;
+    app.ink.active = null;
+    if (app.ink.align === "auto" && app.ink.pending.length) {
+      app.ink.alignTimer = setTimeout(() => {
+        if (alignInk()) redrawInk();
+        renderInk();
+      }, 2000);
+    }
+    renderInk();
+  });
+}
+// the paper follows the screen (rotation, split screen): the canvas is drawn again at its new size, the strokes where they were
+new ResizeObserver(() => {
+  if (document.querySelector("#ink").open) redrawInk();
+}).observe(document.querySelector("#ink .paper"));
+// closed by Close, Escape or the back gesture: the drawing waits in the comment box, its pen button pressed; in Auto,
+// aligned first
+document.querySelector("#ink").addEventListener("close", () => {
+  if (app.ink.align === "auto") alignInk();
+  renderInk();
 });
 
 // Escape closes the comment box, and a second Escape leaves comment mode
@@ -1473,6 +1856,8 @@ function route() {
     document.querySelector("#frame").setAttribute("src", "about:blank");
     Object.assign(app, {notes: null, commenting: false, listOpen: false, picked: null, thread: null});
     document.querySelector("#comment-new").reset();
+    document.querySelector("#ink").close();
+    resetInk();
     renderComments();
   }
   if (current.view === "artifact") openViewer(current.slug, current.tree, current.path, current.params, false);
@@ -1485,6 +1870,7 @@ function route() {
 
 app.settings = (await read("settings", "settings")) ?? null;
 app.theme = (await read("settings", "theme")) ?? null;
+Object.assign(app.ink, (await read("settings", "ink")) ?? {});
 // without its ETag: the first sync after the app starts reads the whole tree, and repairs a gallery that an
 // earlier sync left half read
 const storedTree = await read("state", "tree");

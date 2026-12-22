@@ -46,9 +46,9 @@ export async function blob(settings, sha) {
   return response;
 }
 
-// UTF-8 text to base64 and back, as the contents API wants it.
-export function base64(text) {
-  const bytes = new TextEncoder().encode(text);
+// UTF-8 text, or bytes (a Uint8Array), to base64, and base64 back to text, as the contents API wants it.
+export function base64(content) {
+  const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(binary);

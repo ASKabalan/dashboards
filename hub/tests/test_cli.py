@@ -1,5 +1,7 @@
 """The dashboard command end to end, against a bare repository on disk standing in for GitHub."""
 
+import asyncio
+import base64
 import json
 import os
 import pathlib
@@ -7,6 +9,11 @@ import subprocess
 import sys
 
 import pytest
+
+from dashboard_hub import repo, server
+
+# a PNG of one pixel, standing in for a handwritten note
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC")
 
 
 def run_dashboard(env, *args, expect_error=False):
@@ -102,7 +109,7 @@ def test_publish_update_organise_and_page_data(hub_env):
     assert run_dashboard(env, "list") == []
 
 
-def test_comment_threads(hub_env):
+def test_comment_threads(hub_env, monkeypatch):
     env, tmp = hub_env
     page = tmp / "rings"
     page.mkdir()
@@ -132,6 +139,38 @@ def test_comment_threads(hub_env):
     missing = run_dashboard(env, "notes", "reply", "ring-lengths", "no-such-thread", "--text", "x", "--author", "a",
                             expect_error=True)
     assert "no comment thread" in missing["error"]
+
+    # a handwritten comment on an image, as the app writes it: the thread, and the note's PNG and strokes beside it
+    drawn = {"id": "20261222T160000-ef34ab", "status": "open", "created": "2026-12-22T16:00:00Z",
+             "anchor": {"type": "CssSelector", "value": "body > img", "text": "", "tag": "img", "alt": "Ring length per latitude",
+                        "file": "img/rings.png", "path": "index.html", "tree": "0" * 40},
+             "entries": [{"id": "e2", "author": "Wassim", "at": "2026-12-22T16:00:00Z", "text": "",
+                          "ink": {"png": "notes/20261222T160000-ef34ab/e2.png", "strokes": "notes/20261222T160000-ef34ab/e2.json",
+                                  "paper": "lines"}}]}
+    (tmp / "drawn" / "notes" / drawn["id"]).mkdir(parents=True)
+    (tmp / "drawn" / "notes" / drawn["id"] / "e2.png").write_bytes(PNG)
+    (tmp / "drawn" / "notes" / drawn["id"] / "e2.json").write_text('{"width": 600, "height": 300, "paper": "lines", "strokes": []}')
+    (tmp / "drawn" / "notes" / f"{drawn['id']}.json").write_text(json.dumps(drawn))
+    run_dashboard(env, "write", "ring-lengths", str(tmp / "drawn"), "--message", "Comment ring-lengths: handwritten note")
+    assert run_dashboard(env, "get", "ring-lengths")["notes"] == 2, "the note's files are not threads"
+    [listed] = run_dashboard(env, "notes", "list", "ring-lengths")
+    assert listed["anchor"]["alt"] == "Ring length per latitude" and listed["anchor"]["file"] == "img/rings.png"
+    assert pathlib.Path(listed["entries"][0]["image"]).read_bytes() == PNG
+
+    # the MCP tool: the threads as JSON, then each handwritten entry without a transcript as an image, named first
+    monkeypatch.setattr(repo, "CONFIG_PATH", pathlib.Path(env["DASHBOARD_CONFIG"]))
+    result = asyncio.run(server.server.call_tool("notes_list", {"slug": "ring-lengths"}))
+    assert [block.type for block in result.content] == ["text", "text", "image"]
+    assert result.content[1].text == f"Handwriting of entry e2 in thread {drawn['id']}:"
+    assert base64.b64decode(result.content[2].data) == PNG
+
+    run_dashboard(env, "notes", "transcribe", "ring-lengths", drawn["id"], "e2", "--text", "Label the rings")
+    [read] = run_dashboard(env, "notes", "list", "ring-lengths")
+    assert read["entries"][0]["transcript"] == "Label the rings"
+    result = asyncio.run(server.server.call_tool("notes_list", {"slug": "ring-lengths"}))
+    assert [block.type for block in result.content] == ["text"], "a transcribed note comes as text only"
+    typed = run_dashboard(env, "notes", "transcribe", "ring-lengths", thread["id"], "e1", "--text", "x", expect_error=True)
+    assert "no handwritten entry" in typed["error"]
 
 
 def test_markdown_document_and_checks(hub_env):

@@ -9,7 +9,7 @@ The hub keeps each artifact in a folder of the user's private GitHub repository.
 
 Two interfaces do the same things:
 - the `dashboard` command, which prints JSON;
-- the MCP server `dashboard`, whose tools have the same names (`publish`, `check`, `list_artifacts`, `get_artifact`, `pull_artifact`, `organize`, `delete_artifact`, `db_list`, `db_get`, `db_set`, `db_delete`, `notes_list`, `notes_reply`, `notes_resolve`, `guide`).
+- the MCP server `dashboard`, whose tools have the same names (`publish`, `check`, `list_artifacts`, `get_artifact`, `pull_artifact`, `organize`, `delete_artifact`, `db_list`, `db_get`, `db_set`, `db_delete`, `notes_list`, `notes_reply`, `notes_resolve`, `notes_transcribe`, `guide`).
 
 Use whichever your harness offers. The steps below show the command.
 
@@ -82,13 +82,18 @@ Pages keep data as JSON documents in collections, e.g. the `comments` of a code-
 
 The user comments on an artifact in the app, on an element of a page: a paragraph, a figure, a chart or any other block. A page's own comments (e.g. a code-diff page's `comments` collection) are page data: section 4.
 
-1. `dashboard notes list SLUG` prints the open threads: `[{"id", "status", "anchor", "entries"}]`. `anchor` is the element commented on, in the page `anchor.path`: `anchor.value` is its CSS selector, `anchor.text` the start of its text (empty for an image or a chart). `entries` are the comment and its replies, oldest first. `--status all` lists the resolved ones too.
-2. Do what the comment asks, usually by changing the page and publishing a new version (section 2).
-3. Answer in the thread with what you did:
+1. `dashboard notes list SLUG` prints the open threads: `[{"id", "status", "anchor", "entries"}]`. `anchor` is the element commented on, in the page `anchor.path`: `anchor.value` is its CSS selector, `anchor.text` the start of its text (empty for an image or a chart; an image has `anchor.alt`, its description, and `anchor.file`, its file). `entries` are the comment and its replies, oldest first. `--status all` lists the resolved ones too.
+2. A handwritten entry has `image`, the path of its PNG on this machine. When it has no `transcript`, open the image, read the handwriting, and store it, so that later readers get the text:
+   ```
+   dashboard notes transcribe SLUG THREAD ENTRY --text "..."
+   ```
+   The MCP tool `notes_list` sends these images with the threads.
+3. Do what the comment asks, usually by changing the page and publishing a new version (section 2).
+4. Answer in the thread with what you did:
    ```
    dashboard notes reply SLUG THREAD --text "..." --author "HARNESS (MODEL)"
    ```
-4. Once the comment is dealt with: `dashboard notes resolve SLUG THREAD`.
+5. Once the comment is dealt with: `dashboard notes resolve SLUG THREAD`.
 
 ## 6. Reference pages
 
