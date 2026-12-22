@@ -23,7 +23,7 @@
   <input id="search" type="search" placeholder="Search" autocomplete="off" aria-label="Search">
   <span id="status" class="status" role="status"></span>
   <a class="icon" href="#/settings" aria-label="Settings">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.34 4.79 L10.61 2.10 A10 10 0 0 1 13.39 2.10 L13.66 4.79 A7.4 7.4 0 0 1 15.92 5.72 L18.02 4.01 A10 10 0 0 1 19.99 5.98 L18.28 8.08 A7.4 7.4 0 0 1 19.21 10.34 L21.90 10.61 A10 10 0 0 1 21.90 13.39 L19.21 13.66 A7.4 7.4 0 0 1 18.28 15.92 L19.99 18.02 A10 10 0 0 1 18.02 19.99 L15.92 18.28 A7.4 7.4 0 0 1 13.66 19.21 L13.39 21.90 A10 10 0 0 1 10.61 21.90 L10.34 19.21 A7.4 7.4 0 0 1 8.08 18.28 L5.98 19.99 A10 10 0 0 1 4.01 18.02 L5.72 15.92 A7.4 7.4 0 0 1 4.79 13.66 L2.10 13.39 A10 10 0 0 1 2.10 10.61 L4.79 10.34 A7.4 7.4 0 0 1 5.72 8.08 L4.01 5.98 A10 10 0 0 1 5.98 4.01 L8.08 5.72 A7.4 7.4 0 0 1 10.34 4.79Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/></svg>
   </a>
   <button class="icon" type="button" data-action="theme" aria-label="Switch the theme"></button>
 </header>
@@ -67,7 +67,22 @@
       <button id="forget" type="button" class="danger">Forget the token and all files</button>
     </div>
   </div>
+  <div class="panel">
+    <h2>History</h2>
+    <div class="row">
+      <button id="squash-open" type="button" class="danger">Squash all commits</button>
+    </div>
+    <p id="squash-result" role="status"></p>
+  </div>
 </section>
+
+<dialog id="squash" class="sheet">
+  <form id="squash-form" method="dialog">
+    <h2>Squash all commits?</h2>
+    <p class="warning">The history becomes one commit that holds the files as they are now. Every dashboard keeps only its current version: older versions, and the history of page data, are gone.</p>
+    <div class="row"><button value="squash" class="danger">Squash all commits</button><button value="cancel">Cancel</button></div>
+  </form>
+</dialog>
 
 <dialog id="actions" class="sheet">
   <h2></h2>

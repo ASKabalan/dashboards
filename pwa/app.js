@@ -640,10 +640,11 @@ async function loadVersions() {
   versions.dataset.loaded = slug;
   try {
     const commits = await (await github(app.settings, `commits?path=${encodeURIComponent(`artifacts/${slug}`)}&sha=${encodeURIComponent(app.settings.branch)}&per_page=100`)).json();
-    const published = commits.filter((c) => /^(Publish|Update) /.test(c.commit.message));
+    const published = commits.filter((c) => /^(Publish|Update|Squash) /.test(c.commit.message));
     versions.innerHTML = '<option value="">Latest</option>' + published.slice(1).map((c) => {
       const date = new Date(c.commit.committer.date).toLocaleString([], {dateStyle: "medium", timeStyle: "short"});
-      return `<option value="commit:${c.sha}">${escapeHtml(date)}, ${c.commit.message.startsWith("Publish") ? "first published" : "updated"}</option>`;
+      return `<option value="commit:${c.sha}">${escapeHtml(date)}, ${c.commit.message.startsWith("Publish") ? "first published"
+        : c.commit.message.startsWith("Squash") ? "all commits squashed" : "updated"}</option>`;
     }).join("");
     renderViewerBar();
   } catch (error) {
@@ -995,6 +996,31 @@ document.querySelector("#forget").addEventListener("click", async () => {
   renderSettings();
   renderStatus();
   showToast("The token and every downloaded file were removed from this device.");
+});
+
+document.querySelector("#squash-open").addEventListener("click", () => document.querySelector("#squash").showModal());
+
+// Squash all commits: the branch becomes one commit, without parents, that holds the files as they are now
+// (docs.github.com/rest/git/commits#create-a-commit, docs.github.com/rest/git/refs#update-a-reference)
+document.querySelector("#squash-form").addEventListener("submit", async (event) => {
+  if (event.submitter?.value !== "squash") return;
+  const result = document.querySelector("#squash-result");
+  result.textContent = "Squashing…";
+  try {
+    await flushOutbox();
+    if ((await entries("outbox")).length) throw new Error("some changes made on this device are not sent yet; try again once they are");
+    const branch = `branches/${encodeURIComponent(app.settings?.branch)}`;
+    const head = (await (await github(app.settings, branch)).json()).commit;
+    const root = await (await github(app.settings, "git/commits", {method: "POST",
+      body: {message: "Squash all commits", tree: head.commit.tree.sha, parents: []}})).json();
+    // something published in the meantime stops the squash, instead of being dropped by it
+    if ((await (await github(app.settings, branch)).json()).commit.sha !== head.sha) throw new Error("something was published in the meantime; try again");
+    await github(app.settings, `git/refs/heads/${encodePath(app.settings.branch)}`, {method: "PATCH", body: {sha: root.sha, force: true}});
+    document.querySelector("#versions").dataset.slug = ""; // the version menu is listed again
+    result.textContent = "Done: the history is one commit.";
+  } catch (error) {
+    result.textContent = `Not squashed: ${error.message}`;
+  }
 });
 
 document.querySelector("#keep").addEventListener("click", () => {
