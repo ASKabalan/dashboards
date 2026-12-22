@@ -2,7 +2,6 @@
 // API, the outbox for writes made offline, and the bridge that artifact pages talk to (runtime/hub.js).
 import {clear, entries, read, remove, write} from "./lib/store.js";
 import {BLOB_CACHE, BLOB_KEY, GitHubError, base64, blob, decodeBase64, encodePath, github} from "./lib/github.js";
-import Atrament from "./lib/atrament.js";
 
 const ICONS = {
   more: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
@@ -1037,48 +1036,49 @@ function renderComments() {
 // notes/<thread>/<entry>.png and .json, and the entry's ink: {png, strokes, paper}.
 // Alignment straightens what was written and sets it on the paper's rules, by geometry alone (the app runs no model):
 // Auto aligns 2 s after the pen last left the paper, Manual when Align now is pressed; Undo takes an alignment back.
-// Atrament (github.com/jakubfiala/atrament, MIT) draws the strokes: its smoothing of the line, and its stroke width from
-// the pen's pressure (or, for a finger or a mouse, from its speed). The pen card's own pointer handling (palm rejection,
-// eraser, alignment) gives it the points, so Atrament's own pointer listeners are taken off (destroy). Atrament's low-pass
-// on the pressure (0.3 of the previous point's pressure, against faint stroke ends) is done here, where the previous
-// point is known: Atrament keeps that pressure only from its own listeners, so its own filter is set to 0.
-const INK_PRESSURE_SMOOTHING = 0.3; // Atrament's default pressureSmoothing
-const inkPen = new Atrament(document.querySelector("#ink canvas"), {pressureSmoothing: 0});
-inkPen.destroy();
+// js-draw (github.com/personalizedrefrigerator/js-draw, MIT) draws the strokes as its own pen does. Its freehand line
+// builder fits smooth curves within 1 to 3 pixels of the points and gives a stroke one width, the mean of its points'
+// widths, each max(pressure, 0.3) times the pen's thickness; its canvas renderer draws them. The pen card's own pointer
+// handling (palm rejection, eraser, alignment) gives it the points the way js-draw's editor gives them to its pen: a move
+// of less than 2 pixels is skipped, coalesced events are not read, and the point where the pen lifts is added at the
+// pressure before it. A stroke being drawn shows on a second canvas, and the browser's Ink API (navigator.ink, where it
+// exists) draws ahead of it to the pen, as js-draw's AcceleratedInkingCanvasRenderer does.
+const inkViewport = new jsdraw.Viewport(() => {}); // the paper's CSS pixels, as in js-draw's editor before any pan or zoom
+const inkRenderer = new jsdraw.CanvasRenderer(document.querySelector("#ink canvas").getContext("2d"), inkViewport);
+const inkWetRenderer = new jsdraw.CanvasRenderer(document.querySelector("#ink canvas.wet").getContext("2d"), inkViewport);
+let inkPresenter = null; // the Ink API's presenter, asked for when the pen card first opens
 
 const INK_LINE = 32; // the height of a line of handwriting, in CSS pixels: the spacing of the lined paper's rules
 const INK_RULES = {lines: {step: 32, offset: 31.5}, squares: {step: 20, offset: 0.5}}; // the rules app.css draws: y = offset + k step
 
-// A stroke drawn by an Atrament in its colour ("ink": the colour given), its size as Atrament's weight: each point drawn
-// from where Atrament's smoothing left the line, as Atrament's README replays a recorded stroke. Returns where the line
-// ends, for the pen card to go on with the stroke being drawn.
-function drawStroke(pen, stroke, ink) {
-  pen.weight = stroke.size;
-  pen.color = stroke.color === "ink" ? ink : stroke.color;
-  const [x0, y0, p0] = stroke.points[0];
-  pen.beginStroke(x0, y0);
-  let [drawn, previous] = [{x: x0, y: y0}, p0];
-  for (const [x, y, pressure] of stroke.points) {
-    drawn = pen.draw(x, y, drawn.x, drawn.y, pressure - (pressure - previous) * INK_PRESSURE_SMOOTHING);
-    previous = pressure;
-  }
-  pen.endStroke(drawn.x, drawn.y);
-  return drawn;
+// A point of a stroke as js-draw's pen gives it to its builder: in the stroke's colour ("ink": the colour given), and as
+// wide as max(pressure, 0.3) times the pen's thickness, here twice the stroke's size, so that half pressure draws the size
+function inkDataPoint([x, y, pressure, t], stroke, ink) {
+  return {pos: jsdraw.Vec2.of(x, y), width: Math.max(pressure, 0.3) * 2 * stroke.size, time: t,
+          color: jsdraw.Color4.fromString(stroke.color === "ink" ? ink : stroke.color)};
 }
 
-// The pen card's canvas at the paper's size, in device pixels, with every stroke
+// js-draw's builder of a stroke, given the stroke's points
+function inkBuilder(stroke, ink) {
+  const builder = jsdraw.makeFreehandLineBuilder(inkDataPoint(stroke.points[0], stroke, ink), inkViewport);
+  for (const point of stroke.points.slice(1)) builder.addPoint(inkDataPoint(point, stroke, ink));
+  return builder;
+}
+
+// The pen card's canvases at the paper's size, in device pixels, with every stroke
 function redrawInk() {
-  const canvas = document.querySelector("#ink canvas");
   const ratio = devicePixelRatio || 1;
+  for (const canvas of document.querySelectorAll("#ink canvas")) {
+    canvas.width = Math.round(canvas.clientWidth * ratio);
+    canvas.height = Math.round(canvas.clientHeight * ratio);
+    canvas.getContext("2d").scale(ratio, ratio); // resizing a canvas resets its drawing state, its scale with it
+  }
+  const canvas = document.querySelector("#ink canvas");
   app.ink.width = canvas.clientWidth;
   app.ink.height = canvas.clientHeight;
-  canvas.width = Math.round(canvas.clientWidth * ratio);
-  canvas.height = Math.round(canvas.clientHeight * ratio);
-  // resizing a canvas resets its drawing state: the round ends and joins Atrament set up are put back
-  const context = canvas.getContext("2d");
-  context.lineCap = context.lineJoin = "round";
+  inkViewport.updateScreenSize(jsdraw.Vec2.of(app.ink.width, app.ink.height));
   app.ink.screenInk = getComputedStyle(canvas).color;
-  for (const stroke of app.ink.strokes) drawStroke(inkPen, stroke, app.ink.screenInk);
+  for (const stroke of app.ink.strokes) inkBuilder(stroke, app.ink.screenInk).build().render(inkRenderer);
 }
 
 // The pen card's controls, and the comment box's pen buttons: pressed while a drawing waits to go with the comment or reply
@@ -1214,22 +1214,21 @@ async function saveInk(slug, thread, entry, drawing) {
   }
   const [width, height] = [right - left + 32, bottom - top + 32];
   const scale = Math.min(1568 / Math.max(width, height), Math.max(1, 400 / Math.max(width, height)));
-  // drawn by its own Atrament, on a canvas laid out out of sight (Atrament measures the canvas in the page)
+  // drawn by js-draw on a canvas of its own, scaled up to the PNG's pixels
   const canvas = document.createElement("canvas");
   canvas.width = Math.ceil(width * scale);
   canvas.height = Math.ceil(height * scale);
-  canvas.style.cssText = `position: fixed; left: -100000px; top: 0; width: ${width}px; height: ${height}px`;
-  document.body.append(canvas);
-  const pen = new Atrament(canvas, {pressureSmoothing: 0});
-  pen.destroy();
   const context = canvas.getContext("2d");
   context.fillStyle = "#fff";
   context.fillRect(0, 0, canvas.width, canvas.height);
+  context.scale(scale, scale);
+  const viewport = new jsdraw.Viewport(() => {});
+  viewport.updateScreenSize(jsdraw.Vec2.of(width, height));
+  const renderer = new jsdraw.CanvasRenderer(context, viewport);
   for (const stroke of drawing.strokes) {
-    drawStroke(pen, {...stroke, points: stroke.points.map(([x, y, pressure, t]) => [x - left + 16, y - top + 16, pressure, t])}, "#111");
+    inkBuilder({...stroke, points: stroke.points.map(([x, y, pressure, t]) => [x - left + 16, y - top + 16, pressure, t])}, "#111").build().render(renderer);
   }
   const png = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
-  canvas.remove();
   const folder = `notes/${thread}`;
   await write("outbox", `artifacts/${slug}/${folder}/${entry}.png`,
               {base64: base64(new Uint8Array(await png.arrayBuffer())), message: `Comment ${slug}: handwriting ${entry}`});
@@ -1445,6 +1444,7 @@ document.addEventListener("click", async (event) => {
     dialog.querySelector(".comment-target").textContent = describeTarget(app.picked?.anchor ?? app.notes?.threads.get(app.thread)?.anchor);
     dialog.querySelector("[data-action='ink-send']").textContent = app.picked ? "Comment" : app.editing ? "Save" : "Send";
     dialog.showModal();
+    if (!inkPresenter) navigator.ink?.requestPresenter({presentationArea: dialog.querySelector("canvas.wet")}).then((presenter) => { inkPresenter = presenter; });
     redrawInk();
     renderInk();
   }
@@ -1740,29 +1740,48 @@ inkCanvas.addEventListener("pointerdown", (event) => {
   ink.active.stroke = {size: ink.size, color: ink.color, points: [point]};
   ink.strokes = [...ink.strokes, ink.active.stroke];
   ink.pending.push(ink.active.stroke);
-  ink.active.drawn = drawStroke(inkPen, ink.active.stroke, ink.screenInk); // its first point; the moves below go on from it
+  // the stroke being drawn, on the second canvas: its first point is a dot
+  ink.active.builder = inkBuilder(ink.active.stroke, ink.screenInk);
+  inkWetRenderer.clear();
+  ink.active.builder.preview(inkWetRenderer);
 });
 inkCanvas.addEventListener("pointermove", (event) => {
   const active = app.ink.active;
   if (event.pointerType === "pen") app.ink.penSeen = true;
   if (!active || event.pointerId !== active.id) return;
-  // every position the pen reported since the last event, for a smooth line (getCoalescedEvents is not in every browser)
-  const coalesced = event.getCoalescedEvents?.() ?? [];
-  for (const each of coalesced.length ? coalesced : [event]) {
-    const point = inkPoint(each);
-    if (!active.stroke) {
-      eraseAt(point[0], point[1]);
-      continue;
+  if (!active.stroke) {
+    // the eraser: every position the pen reported since the last event (getCoalescedEvents is not in every browser)
+    const coalesced = event.getCoalescedEvents?.() ?? [];
+    for (const each of coalesced.length ? coalesced : [event]) {
+      const [x, y] = inkPoint(each);
+      eraseAt(x, y);
     }
-    const previous = active.stroke.points.at(-1)[2];
-    active.stroke.points.push(point);
-    active.drawn = inkPen.draw(point[0], point[1], active.drawn.x, active.drawn.y, point[2] - (point[2] - previous) * INK_PRESSURE_SMOOTHING);
+    return;
   }
+  const trail = active.builder.inkTrailStyle();
+  if (event.isTrusted) inkPresenter?.updateInkTrailStartPoint(event, {color: trail.color.toHexString(), diameter: Math.max(1, Math.ceil(trail.width))});
+  const point = inkPoint(event);
+  const last = active.stroke.points.at(-1);
+  if (Math.hypot(point[0] - last[0], point[1] - last[1]) < 2) return;
+  active.stroke.points.push(point);
+  active.builder.addPoint(inkDataPoint(point, active.stroke, app.ink.screenInk));
+  inkWetRenderer.clear();
+  active.builder.preview(inkWetRenderer);
 });
 // Auto: the strokes are aligned 2 s after the pen (or the eraser) last left the paper; a stroke begun before then waits with them
 for (const type of ["pointerup", "pointercancel"]) {
   inkCanvas.addEventListener(type, (event) => {
-    if (app.ink.active?.id !== event.pointerId) return;
+    const active = app.ink.active;
+    if (active?.id !== event.pointerId) return;
+    if (active.stroke) {
+      // a pen lifting reports no pressure: its point goes in at the pressure before it, then the stroke is drawn for good
+      const point = inkPoint(event);
+      point[2] = active.stroke.points.at(-1)[2];
+      active.stroke.points.push(point);
+      active.builder.addPoint(inkDataPoint(point, active.stroke, app.ink.screenInk));
+      inkWetRenderer.clear();
+      active.builder.build().render(inkRenderer);
+    }
     app.ink.active = null;
     if (app.ink.align === "auto" && app.ink.pending.length) {
       app.ink.alignTimer = setTimeout(() => {

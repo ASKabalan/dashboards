@@ -75,4 +75,4 @@ The agent follows the skill: it checks the page, publishes it, and gives you its
 - `hub/src/dashboard_hub/guide/` documents the page contract, the page runtime, the theme tokens and the layout of the data repository. `dashboard guide TOPIC` prints the same pages.
 
 KaTeX (MIT licence) is included in `hub/src/dashboard_hub/vendor/katex/` for Markdown documents.
-Atrament (MIT licence) is included in `pwa/lib/atrament.js` to draw handwritten comments.
+js-draw (MIT licence) is included in `pwa/lib/js-draw.js` to draw handwritten comments.
