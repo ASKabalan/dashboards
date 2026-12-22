@@ -610,56 +610,45 @@ function openViewer(slug, tree, path, params, reload) {
   const source = `view/${slug}/${shownTree}/${encodePath(entry)}${query ? `?${query}` : ""}`;
   if (reload || frame.getAttribute("src") !== source) frame.setAttribute("src", source);
   renderViewerBar();
-  if (navigator.onLine) loadVersions();
 }
 
 function renderViewerBar() {
   const viewing = app.viewing;
   if (!viewing) return;
   const record = app.metas.get(viewing.slug);
-  document.querySelector("#viewer-title").textContent = record?.meta.title ?? viewing.slug;
+  document.querySelector("#viewer-title").textContent = `${record?.meta.title ?? viewing.slug}${viewing.latest ? "" : " · older version"}`;
   const keep = document.querySelector("#keep");
   keep.textContent = app.kept.has(viewing.slug) ? "Clear offline copy" : "Keep offline";
   keep.disabled = !record;
-  const versions = document.querySelector("#versions");
-  if (versions.dataset.slug !== viewing.slug) {
-    versions.dataset.slug = viewing.slug;
-    versions.dataset.loaded = "";
-    versions.innerHTML = '<option value="">Latest</option>';
-  }
-  if (!viewing.latest && ![...versions.options].some((o) => o.dataset.tree === viewing.tree)) {
-    versions.insertAdjacentHTML("beforeend", `<option value="tree:${viewing.tree}" data-tree="${viewing.tree}">Older version</option>`);
-  }
-  versions.value = viewing.latest ? "" : [...versions.options].find((o) => o.dataset.tree === viewing.tree)?.value ?? "";
+  const menu = document.querySelector("#viewer-menu");
+  menu.dataset.slug = viewing.slug;
+  menu.disabled = !record;
 }
 
-async function loadVersions() {
-  const versions = document.querySelector("#versions");
-  const slug = app.viewing?.slug;
-  if (!slug || versions.dataset.loaded === slug) return;
-  versions.dataset.loaded = slug;
+// "Versions" in a dashboard's menu: Latest, then each publish or update before it, newest first
+async function openVersions(slug) {
+  const list = document.querySelector("#version-list");
+  const latest = `<button type="button" data-action="version" data-version="" aria-current="${app.viewing?.slug === slug && app.viewing.latest}">Latest</button>`;
+  list.innerHTML = `${latest}<p class="hint">Listing the versions…</p>`;
+  document.querySelector("#version-sheet").showModal();
   try {
     const commits = await (await github(app.settings, `commits?path=${encodeURIComponent(`artifacts/${slug}`)}&sha=${encodeURIComponent(app.settings.branch)}&per_page=100`)).json();
     const published = commits.filter((c) => /^(Publish|Update|Squash) /.test(c.commit.message));
-    versions.innerHTML = '<option value="">Latest</option>' + published.slice(1).map((c) => {
+    list.innerHTML = latest + published.slice(1).map((c) => {
       const date = new Date(c.commit.committer.date).toLocaleString([], {dateStyle: "medium", timeStyle: "short"});
-      return `<option value="commit:${c.sha}">${escapeHtml(date)}, ${c.commit.message.startsWith("Publish") ? "first published"
-        : c.commit.message.startsWith("Squash") ? "all commits squashed" : "updated"}</option>`;
+      return `<button type="button" data-action="version" data-version="commit:${c.sha}">${escapeHtml(date)}, ${c.commit.message.startsWith("Publish") ? "first published"
+        : c.commit.message.startsWith("Squash") ? "all commits squashed" : "updated"}</button>`;
     }).join("");
-    renderViewerBar();
   } catch (error) {
-    versions.dataset.loaded = "";
-    showToast(`Cannot list the versions: ${error.message}`);
+    list.querySelector(".hint").textContent = `Cannot list the versions: ${error.message}`;
   }
 }
 
-async function chooseVersion(value) {
-  const slug = app.viewing.slug;
+async function chooseVersion(slug, value) {
   if (value === "") {
     location.hash = `#/a/${slug}`;
     return;
   }
-  if (value.startsWith("tree:")) return;
   try {
     const folder = await (await github(app.settings, `contents/artifacts?ref=${value.slice("commit:".length)}`)).json();
     const tree = folder.find((e) => e.name === slug)?.sha;
@@ -863,8 +852,11 @@ document.addEventListener("click", async (event) => {
   if (action === "folder-menu") return openFolderActions(target.dataset.path);
   document.querySelector("#actions").close();
   document.querySelector("#folder-actions").close();
+  document.querySelector("#version-sheet").close();
   const meta = app.metas.get(slug)?.meta;
   if (action === "open") location.hash = `#/a/${slug}`;
+  else if (action === "versions") openVersions(slug);
+  else if (action === "version") chooseVersion(slug, target.dataset.version);
   else if (action === "edit") openEditor(slug);
   else if (action === "pin") organise(slug, {pinned: !meta.pinned});
   else if (action === "archive") organise(slug, {archived: !meta.archived});
@@ -1016,7 +1008,6 @@ document.querySelector("#squash-form").addEventListener("submit", async (event) 
     // something published in the meantime stops the squash, instead of being dropped by it
     if ((await (await github(app.settings, branch)).json()).commit.sha !== head.sha) throw new Error("something was published in the meantime; try again");
     await github(app.settings, `git/refs/heads/${encodePath(app.settings.branch)}`, {method: "PATCH", body: {sha: root.sha, force: true}});
-    document.querySelector("#versions").dataset.slug = ""; // the version menu is listed again
     result.textContent = "Done: the history is one commit.";
   } catch (error) {
     result.textContent = `Not squashed: ${error.message}`;
@@ -1028,7 +1019,6 @@ document.querySelector("#keep").addEventListener("click", () => {
   if (app.kept.has(app.viewing.slug)) clearOffline([app.viewing.slug]);
   else keepOffline(app.viewing.slug, true).catch((error) => showToast(`Download stopped: ${error.message}`));
 });
-document.querySelector("#versions").addEventListener("change", (event) => chooseVersion(event.target.value));
 document.querySelector("#fullscreen").addEventListener("click", () => document.querySelector("#frame").requestFullscreen?.());
 document.querySelector("#search").addEventListener("input", renderGallery);
 document.addEventListener("input", (event) => {

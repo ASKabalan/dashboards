@@ -61,7 +61,6 @@ svg { width: 22px; height: 22px; fill: currentColor; }
 #viewer { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--hub-bg); z-index: 10; }
 #viewer .bar { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
 #viewer-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#versions { max-width: 230px; }
 #frame { flex: 1; width: 100%; border: 0; background: var(--hub-bg); }
 
 #settings { max-width: 640px; margin: 0 auto; padding: 20px 16px 60px; display: grid; gap: 18px; }
@@ -75,11 +74,14 @@ label select { justify-self: start; }
 dialog.sheet { border: 1px solid var(--hub-border); border-radius: 14px; background: var(--hub-surface); color: var(--hub-fg);
                padding: 18px; width: min(440px, calc(100vw - 24px)); }
 dialog.sheet::backdrop { background: rgb(0 0 0 / .35); }
-#actions, #folder-actions { display: none; }
-#actions[open], #folder-actions[open] { display: grid; gap: 8px; }
-#actions h2, #edit h2, #folder-actions h2, #folder-edit h2, #folder-delete h2, #squash h2 { margin: 0 0 6px; font-size: 17px; }
-#actions button, #folder-actions button { text-align: left; }
-#actions form button, #folder-actions form button { width: 100%; text-align: center; }
+#actions, #folder-actions, #version-sheet { display: none; }
+#actions[open], #folder-actions[open], #version-sheet[open] { display: grid; gap: 8px; }
+#actions h2, #edit h2, #folder-actions h2, #folder-edit h2, #folder-delete h2, #squash h2, #version-sheet h2 { margin: 0 0 6px; font-size: 17px; }
+#actions button, #folder-actions button, #version-sheet button { text-align: left; }
+#actions form button, #folder-actions form button, #version-sheet form button { width: 100%; text-align: center; }
+#version-list { display: grid; gap: 8px; max-height: 60vh; overflow-y: auto; }
+#version-list .hint { margin: 0; }
+#version-list [aria-current="true"] { color: var(--hub-accent); font-weight: 600; }
 #folder-actions button svg, #folder-delete button svg { width: 18px; height: 18px; margin-right: 10px; vertical-align: -3px; }
 #edit-form, #separator-form, #folder-form, #folder-delete-form, #squash-form { display: grid; gap: 12px; }
 #folder-delete-note { margin: 0; }
@@ -146,7 +148,6 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / .35); }
   #gallery { padding: 14px 12px 40px; }
   .grid, .arranged { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
   .arranged.folders { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
-  #versions { max-width: 120px; }
   #keep { padding: 0 10px; }
 }
 @media (min-width: 761px) { #menu { display: none; } }

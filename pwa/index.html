@@ -39,12 +39,12 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </a>
     <strong id="viewer-title"></strong>
-    <select id="versions" aria-label="Version"><option value="">Latest</option></select>
     <button id="keep" type="button">Keep offline</button>
     <button class="icon" id="fullscreen" type="button" aria-label="Full screen">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
     </button>
     <button class="icon" type="button" data-action="theme" aria-label="Switch the theme"></button>
+    <button class="icon" id="viewer-menu" type="button" data-action="menu" aria-label="Actions for this dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
   </div>
   <iframe id="frame" title="Artifact" allow="fullscreen; clipboard-write" allowfullscreen></iframe>
 </section>
@@ -87,12 +87,19 @@
 <dialog id="actions" class="sheet">
   <h2></h2>
   <button type="button" data-action="open">Open</button>
+  <button type="button" data-action="versions">Versions</button>
   <button type="button" data-action="edit">Rename, move or tag</button>
   <button type="button" data-action="pin">Pin</button>
   <button type="button" data-action="keep">Keep offline</button>
   <button type="button" data-action="copy-slug">Copy its slug</button>
   <button type="button" data-action="copy-update">Copy its update command</button>
   <button type="button" data-action="archive">Archive</button>
+  <form method="dialog"><button value="close">Close</button></form>
+</dialog>
+
+<dialog id="version-sheet" class="sheet">
+  <h2>Versions</h2>
+  <div id="version-list"></div>
   <form method="dialog"><button value="close">Close</button></form>
 </dialog>
 
