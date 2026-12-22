@@ -69,10 +69,12 @@ async function refresh() {
     if (response.status !== 304) {
       const listing = await response.json();
       if (listing.truncated) throw new Error("The repository lists too many files for one request.");
-      app.tree = {etag: response.headers.get("ETag"), commit: listing.sha, fetchedAt: Date.now(),
+      app.tree = {etag: null, commit: listing.sha, fetchedAt: Date.now(),
                   entries: listing.tree.map(({path, type, sha, size}) => ({path, type, sha, size}))};
-      await write("state", "tree", app.tree);
       await loadHubFiles();
+      // the ETag only once the gallery holds this tree: a sync that fails before is repeated whole at the next one
+      app.tree.etag = response.headers.get("ETag");
+      await write("state", "tree", app.tree);
     }
     app.error = null;
     app.syncedAt = new Date();
@@ -710,7 +712,10 @@ function route() {
 
 app.settings = (await read("settings", "settings")) ?? null;
 app.theme = (await read("settings", "theme")) ?? null;
-app.tree = (await read("state", "tree")) ?? null;
+// without its ETag: the first sync after the app starts reads the whole tree, and repairs a gallery that an
+// earlier sync left half read
+const storedTree = await read("state", "tree");
+app.tree = storedTree ? {...storedTree, etag: null} : null;
 app.hub = (await read("state", "hub")) ?? app.hub;
 for (const [slug, record] of await entries("meta")) app.metas.set(slug, record);
 for (const [slug, record] of await entries("kept")) app.kept.set(slug, record);
