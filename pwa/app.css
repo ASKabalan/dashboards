@@ -79,6 +79,9 @@ svg { width: 22px; height: 22px; fill: currentColor; }
 .spacer { flex: 1; }
 .entries { display: grid; gap: 8px; }
 .entry-head { font-size: 13px; color: var(--hub-muted); }
+.entry > .entry-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.entry-more { min-height: 32px; color: var(--hub-muted); }
+.entry.editing { outline: 2px solid var(--hub-accent); outline-offset: 4px; border-radius: 4px; }
 .entry-head strong { color: var(--hub-fg); }
 .entry p { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .reply { display: flex; gap: 8px; align-items: flex-end; }
@@ -146,17 +149,17 @@ label select { justify-self: start; }
 dialog.sheet { border: 1px solid var(--hub-border); border-radius: 14px; background: var(--hub-surface); color: var(--hub-fg);
                padding: 18px; width: min(440px, calc(100vw - 24px)); }
 dialog.sheet::backdrop { background: rgb(0 0 0 / .35); }
-#actions, #folder-actions, #version-sheet { display: none; }
-#actions[open], #folder-actions[open], #version-sheet[open] { display: grid; gap: 8px; }
-#actions h2, #edit h2, #folder-actions h2, #folder-edit h2, #folder-delete h2, #squash h2, #version-sheet h2 { margin: 0 0 6px; font-size: 17px; }
-#actions button, #folder-actions button, #version-sheet button { text-align: left; }
-#actions form button, #folder-actions form button, #version-sheet form button { width: 100%; text-align: center; }
+#actions, #folder-actions, #version-sheet, #entry-actions { display: none; }
+#actions[open], #folder-actions[open], #version-sheet[open], #entry-actions[open] { display: grid; gap: 8px; }
+#actions h2, #edit h2, #folder-actions h2, #folder-edit h2, #folder-delete h2, #squash h2, #version-sheet h2, #entry-actions h2, #entry-delete h2 { margin: 0 0 6px; font-size: 17px; }
+#actions button, #folder-actions button, #version-sheet button, #entry-actions button { text-align: left; }
+#actions form button, #folder-actions form button, #version-sheet form button, #entry-actions form button { width: 100%; text-align: center; }
 #version-list { display: grid; gap: 8px; max-height: 60vh; overflow-y: auto; }
 #version-list .hint { margin: 0; }
 #version-list [aria-current="true"] { color: var(--hub-accent); font-weight: 600; }
-#folder-actions button svg, #folder-delete button svg { width: 18px; height: 18px; margin-right: 10px; vertical-align: -3px; }
-#edit-form, #separator-form, #folder-form, #folder-delete-form, #squash-form { display: grid; gap: 12px; }
-#folder-delete-note { margin: 0; }
+#folder-actions button svg, #folder-delete button svg, #entry-actions button svg, #entry-delete button svg { width: 18px; height: 18px; margin-right: 10px; vertical-align: -3px; }
+#edit-form, #separator-form, #folder-form, #folder-delete-form, #squash-form, #entry-delete-form { display: grid; gap: 12px; }
+#folder-delete-note, #entry-delete-note { margin: 0; }
 .warning { margin: 0; color: var(--hub-danger); font-size: 14px; }
 .path .pen { min-width: 36px; min-height: 36px; color: var(--hub-muted); }
 .path .pen svg { width: 18px; height: 18px; }

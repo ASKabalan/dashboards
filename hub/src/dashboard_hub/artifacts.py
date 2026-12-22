@@ -518,9 +518,11 @@ def notes_list(slug: str, status: str = "open") -> list:
     the element of the page `path` that the comment is on, {type: 'CssSelector', value, text, tag, path, tree}: value
     is its CSS selector, text the start of its text (empty for an image or a chart), tag its tag name; an image also
     has alt, its description, and file, its path in the artifact. entries are the comment and its replies,
-    {id, author, at, text}, oldest first. A handwritten entry also has ink, its files, and image, the path of its PNG
-    on this machine (null until the app has sent it): read the handwriting there, unless the entry has a transcript
-    already, and store it with notes_transcribe. Answer with notes_reply; notes_resolve once it is dealt with.
+    {id, author, at, text}, oldest first; an entry changed in the app has edited (when), and a comment deleted in the
+    app while its replies stay has deleted (when) and no text. A handwritten entry also has ink, its files, and image,
+    the path of its PNG on this machine (null until the app has sent it): read the handwriting there, unless the entry
+    has a transcript already, and store it with notes_transcribe. Answer with notes_reply; notes_resolve once it is
+    dealt with.
     """
     if status not in ("open", "resolved", "all"):
         raise HubError("status is 'open', 'resolved' or 'all'")

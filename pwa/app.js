@@ -42,6 +42,9 @@ const app = {
   listOpen: false,         // the list of all comments is open
   picked: null,            // what was chosen in the page for a new comment: {anchor: {value, text, tag, alt?, file?}, wider}
   thread: null,            // the id of the comment shown in the comment box
+  menuEntry: null,         // the id of the comment or reply whose menu is open
+  entryPress: null,        // {entry, pointerId, x, y, held, timer}: a finger or a pen pressed on a comment or a reply
+  editing: null,           // {entry, strokes}: the entry edited in the reply box, and its strokes before (JSON), to tell a change
   // the drawing of the pen card, for the comment or reply of the comment box: strokes {size, color, points: [[x, y, pressure, t]]},
   // the strokes before each change (undo), the eraser, the stroke being drawn, the time of the first stroke, whether a pen
   // was seen (palm rejection), the paper's size in CSS pixels, the strokes not aligned yet and the timer that aligns them,
@@ -719,7 +722,7 @@ async function answerPage(message) {
     // an element tapped in comment mode: the comment box opens on it
     const anchor = message.anchor;
     if (!app.commenting || typeof anchor?.value !== "string") return null;
-    if (!app.picked) resetInk(); // a new comment box; Wider, or another element for the same comment, keeps the drawing
+    if (!app.picked) stopEditingEntry(); // a new comment box; Wider, or another element for the same comment, keeps the drawing
     app.picked = {anchor: {value: anchor.value.slice(0, 2000), text: String(anchor.text ?? "").slice(0, 200), tag: String(anchor.tag ?? "").slice(0, 40),
                            ...(typeof anchor.alt === "string" ? {alt: anchor.alt.slice(0, 300), file: String(anchor.file ?? "").slice(0, 500)} : {})},
                   wider: Boolean(message.wider)};
@@ -731,7 +734,7 @@ async function answerPage(message) {
   if (message.op === "comment-open") {
     // a comment's marker tapped: the comment and its replies in the comment box
     if (!app.commenting || !app.notes?.threads.has(message.id)) return null;
-    if (app.thread !== message.id) resetInk();
+    if (app.thread !== message.id) stopEditingEntry();
     app.thread = message.id;
     app.picked = null;
     renderComments();
@@ -807,10 +810,11 @@ async function loadThreads() {
       // not on this device with GitHub out of reach, or not JSON: left out until it can be read
     }
   }
-  // with what this device wrote and has not sent yet
+  // with what this device wrote and has not sent yet: changes, and threads deleted
   for (const [path, item] of await entries("outbox", prefix)) {
     const id = path.slice(prefix.length, -".json".length);
     if (item.thread) threads.set(id, mergeThread(threads.get(id), item.thread));
+    else if (item.content === null && !id.includes("/")) threads.delete(id);
   }
   if (app.viewing !== viewing) return;
   app.notes = {slug: viewing.slug, threads, found: app.notes?.slug === viewing.slug ? app.notes.found : null};
@@ -818,19 +822,27 @@ async function loadThreads() {
   sendAnchors();
 }
 
-// A thread with a change written on this device: new entries join by id, oldest first; other fields are replaced
+// A thread with a change written on this device: new entries join by id, oldest first; an entry edited or deleted
+// (edited, deleted: when) later than the copy it meets replaces it; the entries of removed go; other fields are replaced
 function mergeThread(current, change) {
-  const merged = [...(current?.entries ?? [])];
-  for (const entry of change.entries ?? []) if (!merged.some((e) => e.id === entry.id)) merged.push(entry);
-  return {...current, ...change, entries: merged.sort((a, b) => String(a.at).localeCompare(String(b.at)))};
+  const {removed = [], ...fields} = change;
+  const merged = (current?.entries ?? []).filter((e) => !removed.includes(e.id));
+  for (const entry of fields.entries ?? []) {
+    const index = merged.findIndex((e) => e.id === entry.id);
+    if (index < 0) merged.push(entry);
+    else if ((entry.deleted ?? entry.edited ?? "") > (merged[index].deleted ?? merged[index].edited ?? "")) merged[index] = entry;
+  }
+  return {...current, ...fields, entries: merged.sort((a, b) => String(a.at).localeCompare(String(b.at)))};
 }
 
-// Keep a change to a thread on this device and send it with the other writes: a new thread, a reply or a status.
-// A change still queued is merged with it, and at sending the thread is merged with GitHub's copy.
+// Keep a change to a thread on this device and send it with the other writes: a new thread, a reply, an edit, a
+// deletion (removed: the ids of the entries deleted) or a status. A change still queued is merged with it, its removed
+// with them, and at sending the thread is merged with GitHub's copy.
 async function saveThread(slug, change, message) {
   const path = `artifacts/${slug}/notes/${change.id}.json`;
   const queued = await read("outbox", path);
-  await write("outbox", path, {thread: queued ? mergeThread(queued.thread, change) : change, message});
+  await write("outbox", path, {thread: queued ? {...mergeThread(queued.thread, change), removed: [...(queued.thread.removed ?? []), ...(change.removed ?? [])]}
+    : change, message});
   flushSoon();
   renderStatus();
   await loadThreads();
@@ -850,7 +862,7 @@ function sendAnchors() {
     .filter((t) => t.anchor?.type === "CssSelector" && t.anchor.path === viewing.page)
     .map((t) => ({id: t.id, value: t.anchor.value, text: t.anchor.text ?? "", tag: t.anchor.tag ?? "", open: t.status !== "resolved",
                   initial: String(t.entries?.[0]?.author ?? "?").trim().charAt(0).toUpperCase(),
-                  title: `${t.entries?.[0]?.author ?? ""}: ${t.entries?.[0]?.text || (t.entries?.[0]?.ink ? "Handwritten note" : "")}`.slice(0, 200)}));
+                  title: `${t.entries?.[0]?.author ?? ""}: ${t.entries?.[0]?.deleted ? "Deleted" : t.entries?.[0]?.text || (t.entries?.[0]?.ink ? "Handwritten note" : "")}`.slice(0, 200)}));
   document.querySelector("#frame").contentWindow.postMessage({hub: 1, event: "comments", anchors}, location.origin);
 }
 
@@ -865,9 +877,75 @@ function setCommenting(on) {
 function closeCommentBox() {
   app.picked = null;
   app.thread = null;
-  resetInk();
+  stopEditingEntry();
   document.querySelector("#frame").contentWindow.postMessage({hub: 1, event: "comment-pick", action: "clear"}, location.origin);
   renderComments();
+}
+
+// The reply box back to a reply, from the entry it was editing, and the drawing of the pen card gone
+function stopEditingEntry() {
+  if (app.editing) document.querySelector("#comment-reply").reset();
+  app.editing = null;
+  resetInk();
+}
+
+// The menu of a comment or a reply of the comment box: Edit, and Delete
+function openEntryMenu(entryId) {
+  const entries = app.notes.threads.get(app.thread).entries;
+  const entry = entries.find((e) => e.id === entryId);
+  if (!entry || entry.deleted) return;
+  app.menuEntry = entryId;
+  const dialog = document.querySelector("#entry-actions");
+  dialog.querySelector("h2").textContent = `${entry === entries[0] ? "Comment" : "Reply"} by ${entry.author}`;
+  dialog.showModal();
+}
+
+// A comment or a reply edited in the reply box, which saves it: its text there, and its drawing, read back from this
+// device's outbox or from the repository, in the pen card, which opens with it
+async function editEntry(entryId) {
+  const entry = app.notes.threads.get(app.thread).entries.find((e) => e.id === entryId);
+  let drawing = {strokes: [], paper: app.ink.paper};
+  if (entry.ink) {
+    const path = `artifacts/${app.viewing.slug}/${entry.ink.strokes}`;
+    try {
+      const queued = await read("outbox", path);
+      const file = app.tree?.entries.find((e) => e.path === path && e.type === "blob");
+      drawing = JSON.parse(queued?.content ?? await (await blob(app.settings, file.sha)).text());
+    } catch {
+      showToast("Its drawing cannot be read now: it is not on this device and GitHub is out of reach.");
+      return;
+    }
+  }
+  stopEditingEntry();
+  app.editing = {entry: entryId, strokes: JSON.stringify(drawing.strokes)};
+  Object.assign(app.ink, {strokes: drawing.strokes, paper: drawing.paper ?? app.ink.paper});
+  const form = document.querySelector("#comment-reply");
+  form.text.value = entry.text ?? "";
+  renderComments();
+  if (entry.ink) form.querySelector("[data-action='ink-open']").click();
+  else form.text.focus();
+}
+
+// A comment or a reply deleted, with its drawing's files. The comment, while replies follow it, stays as Deleted; a
+// thread left with no entry but a deleted one goes, its file with it.
+async function deleteEntry(entryId) {
+  const slug = app.viewing.slug;
+  const thread = app.notes.threads.get(app.thread);
+  const entry = thread.entries.find((e) => e.id === entryId);
+  const message = `Comment ${slug}: delete ${entryId}`;
+  if (app.editing?.entry === entryId) stopEditingEntry();
+  for (const file of entry.ink ? [entry.ink.png, entry.ink.strokes] : []) await write("outbox", `artifacts/${slug}/${file}`, {content: null, message});
+  if (!thread.entries.some((e) => e.id !== entryId && !e.deleted)) {
+    await write("outbox", `artifacts/${slug}/notes/${thread.id}.json`, {content: null, message: `Comment ${slug}: delete ${thread.id}`});
+    closeCommentBox();
+    flushSoon();
+    renderStatus();
+    await loadThreads();
+  }
+  else if (entry === thread.entries[0]) {
+    await saveThread(slug, {id: thread.id, entries: [{id: entry.id, author: entry.author, at: entry.at, text: "", deleted: new Date().toISOString()}]}, message);
+  }
+  else await saveThread(slug, {id: thread.id, removed: [entryId]}, message);
 }
 
 // What a comment is on, in words: the start of its element's text, or the kind of element
@@ -891,7 +969,7 @@ function commentRow(thread) {
   const replies = (thread.entries?.length ?? 1) - 1;
   return `<button type="button" class="comment-row" data-action="comment-show" data-thread="${escapeHtml(thread.id)}">`
     + `<span class="comment-target">${escapeHtml(describeTarget(thread.anchor) + placeOfComment(thread))}</span>`
-    + `<span class="text"><strong>${escapeHtml(first?.author ?? "")}</strong> ${escapeHtml(first?.text || (first?.ink ? "Handwritten note" : ""))}</span>`
+    + `<span class="text"><strong>${escapeHtml(first?.author ?? "")}</strong> ${escapeHtml(first?.deleted ? "Deleted" : first?.text || (first?.ink ? "Handwritten note" : ""))}</span>`
     + `<span class="entry-head">${escapeHtml(whenText(first?.at))}${replies ? ` · ${replies} ${replies === 1 ? "reply" : "replies"}` : ""}</span></button>`;
 }
 
@@ -922,15 +1000,24 @@ function renderComments() {
   thread.hidden = !shown;
   if (shown) {
     thread.querySelector(".comment-target").textContent = describeTarget(shown.anchor) + placeOfComment(shown);
-    // a handwritten entry shows its PNG (showInk), with its typed text when it has some
+    // a handwritten entry shows its PNG (showInk), with its typed text when it has some; each entry has its menu (Edit,
+    // Delete), but a comment deleted while its replies stay, which shows as Deleted
     thread.querySelector(".entries").innerHTML = (shown.entries ?? []).map((e) => {
       const png = e.ink?.png ? `artifacts/${viewing.slug}/${e.ink.png}` : null;
-      return `<div class="entry"><div class="entry-head"><strong>${escapeHtml(e.author)}</strong> · ${escapeHtml(whenText(e.at))}</div>`
-        + `${e.text || !png ? `<p>${escapeHtml(e.text)}</p>` : ""}`
+      return `<div class="entry${app.editing?.entry === e.id ? " editing" : ""}" data-entry="${escapeHtml(e.id)}"><div class="entry-head">`
+        + `<span><strong>${escapeHtml(e.author)}</strong> · ${escapeHtml(whenText(e.at))}${e.edited ? " · edited" : ""}</span>`
+        + `${e.deleted ? "" : `<button class="icon entry-more" type="button" data-action="entry-menu" aria-label="Edit or delete">${ICONS.more}</button>`}</div>`
+        + `${e.deleted ? '<p class="hint">Deleted</p>' : e.text || !png ? `<p>${escapeHtml(e.text)}</p>` : ""}`
         + `${png ? `<img class="ink" alt="Handwritten note" data-ink="${escapeHtml(png)}"${app.inkSources.has(png) ? ` src="${escapeHtml(app.inkSources.get(png))}"` : ""}>` : ""}</div>`;
     }).join("");
     for (const image of thread.querySelectorAll("img[data-ink]:not([src])")) showInk(image);
     thread.querySelector("[data-action='comment-status']").textContent = shown.status === "resolved" ? "Reopen" : "Resolve";
+    // the reply box, or the box of the entry being edited
+    const reply = thread.querySelector("#comment-reply");
+    reply.text.placeholder = app.editing ? "Edit" : "Reply";
+    reply.text.setAttribute("aria-label", app.editing ? "Edit" : "Reply");
+    reply.querySelector("[data-action='entry-edit-cancel']").hidden = !app.editing;
+    reply.querySelector("button[type=submit]").textContent = app.editing ? "Save" : "Send";
   }
   renderInk();
   // the list: the open comments, then the resolved ones, folded
@@ -1303,6 +1390,7 @@ document.addEventListener("click", async (event) => {
   document.querySelector("#actions").close();
   document.querySelector("#folder-actions").close();
   document.querySelector("#version-sheet").close();
+  document.querySelector("#entry-actions").close();
   const meta = app.metas.get(slug)?.meta;
   if (action === "open") location.hash = `#/a/${slug}`;
   else if (action === "versions") openVersions(slug);
@@ -1321,7 +1409,7 @@ document.addEventListener("click", async (event) => {
   }
   else if (action === "comment-show") {
     // a comment chosen in the list: its element shown in the page, the comment in the comment box
-    if (app.thread !== target.dataset.thread) resetInk();
+    if (app.thread !== target.dataset.thread) stopEditingEntry();
     app.thread = target.dataset.thread;
     app.picked = null;
     document.querySelector("#frame").contentWindow.postMessage({hub: 1, event: "comment-focus", id: app.thread}, location.origin);
@@ -1332,6 +1420,21 @@ document.addEventListener("click", async (event) => {
     document.querySelector("#frame").contentWindow.postMessage({hub: 1, event: "comment-pick", action: "wider"}, location.origin);
   }
   else if (action === "comment-close") closeCommentBox();
+  else if (action === "entry-menu") openEntryMenu(target.closest(".entry").dataset.entry);
+  else if (action === "entry-edit") editEntry(app.menuEntry);
+  else if (action === "entry-delete") {
+    // what goes, and what stays, said before anything happens
+    const entries = app.notes.threads.get(app.thread).entries;
+    const replies = entries[0].id === app.menuEntry ? entries.filter((e) => e.id !== app.menuEntry && !e.deleted).length : 0;
+    document.querySelector("#entry-delete h2").textContent = entries[0].id === app.menuEntry ? "Delete this comment?" : "Delete this reply?";
+    document.querySelector("#entry-delete-note").textContent = replies
+      ? `${replies === 1 ? "Its reply stays" : `Its ${replies} replies stay`}, and the comment shows as Deleted.` : "";
+    document.querySelector("#entry-delete").showModal();
+  }
+  else if (action === "entry-edit-cancel") {
+    stopEditingEntry();
+    renderComments();
+  }
   else if (action === "comment-status") {
     const status = app.notes.threads.get(app.thread).status === "resolved" ? "open" : "resolved";
     saveThread(app.viewing.slug, {id: app.thread, status}, `Comment ${app.viewing.slug}: ${status === "open" ? "reopen" : "resolve"} ${app.thread}`);
@@ -1340,7 +1443,7 @@ document.addEventListener("click", async (event) => {
     // the pen card over the whole screen, for the comment or the reply of the comment box, what it is on named at its top
     const dialog = document.querySelector("#ink");
     dialog.querySelector(".comment-target").textContent = describeTarget(app.picked?.anchor ?? app.notes?.threads.get(app.thread)?.anchor);
-    dialog.querySelector("[data-action='ink-send']").textContent = app.picked ? "Comment" : "Send";
+    dialog.querySelector("[data-action='ink-send']").textContent = app.picked ? "Comment" : app.editing ? "Save" : "Send";
     dialog.showModal();
     redrawInk();
     renderInk();
@@ -1538,6 +1641,8 @@ document.querySelector("#comment-new").addEventListener("submit", async (event) 
   saveThread(viewing.slug, thread, `Comment ${viewing.slug}: ${text ? text.split("\n")[0].slice(0, 60) : "handwritten note"}`);
 });
 
+// A reply, or the entry edited in the reply box: its new text, and its drawing when it changed, written again under the
+// same names (the transcript an agent made of it then goes), or its files deleted when it was all erased
 document.querySelector("#comment-reply").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.target;
@@ -1545,12 +1650,60 @@ document.querySelector("#comment-reply").addEventListener("submit", async (event
   const thread = app.thread;
   const text = form.text.value.trim();
   if (!viewing || !thread || (!text && !app.ink.strokes.length)) return;
-  const entry = newEntry(text);
+  const editing = app.editing;
+  const old = editing ? app.notes.threads.get(thread).entries.find((e) => e.id === editing.entry) : null;
+  const entry = old ? {...old, text, edited: new Date().toISOString()} : newEntry(text);
   const drawing = app.ink.strokes.length ? {strokes: app.ink.strokes, paper: app.ink.paper, width: app.ink.width, height: app.ink.height} : null;
+  const redrawn = !old || JSON.stringify(app.ink.strokes) !== editing.strokes;
+  const message = `Comment ${viewing.slug}: ${old ? `edit ${entry.id}` : `reply to ${thread}`}`;
+  app.editing = null;
   form.reset();
   resetInk();
-  if (drawing) entry.ink = await saveInk(viewing.slug, thread, entry.id, drawing);
-  saveThread(viewing.slug, {id: thread, entries: [entry]}, `Comment ${viewing.slug}: reply to ${thread}`);
+  if (old && redrawn) {
+    delete entry.transcript;
+    delete entry.ink;
+    if (old.ink) app.inkSources.delete(`artifacts/${viewing.slug}/${old.ink.png}`);
+    if (old.ink && !drawing) for (const file of [old.ink.png, old.ink.strokes]) await write("outbox", `artifacts/${viewing.slug}/${file}`, {content: null, message});
+  }
+  if (drawing && redrawn) entry.ink = await saveInk(viewing.slug, thread, entry.id, drawing);
+  saveThread(viewing.slug, {id: thread, entries: [entry]}, message);
+});
+
+document.querySelector("#entry-delete-form").addEventListener("submit", (event) => {
+  if (event.submitter?.value === "delete") deleteEntry(app.menuEntry);
+});
+
+// A comment or a reply held 450 ms by a finger or a pen opens its menu when it lifts, as the gallery's cards do (the click
+// that follows opens nothing); one that moves first scrolls the comment box. A right-click opens it at once, and the
+// browser's own menu stays closed.
+const entriesBox = document.querySelector("#comment-thread .entries");
+entriesBox.addEventListener("pointerdown", (event) => {
+  const entry = event.target.closest(".entry");
+  if (!entry || event.pointerType === "mouse" || event.target.closest("button")) return;
+  app.entryPress = {entry: entry.dataset.entry, pointerId: event.pointerId, x: event.clientX, y: event.clientY, held: false,
+                    timer: setTimeout(() => {
+                      app.entryPress.held = true;
+                      navigator.vibrate?.(15);
+                    }, 450)};
+});
+for (const type of ["pointermove", "pointerup", "pointercancel"]) {
+  entriesBox.addEventListener(type, (event) => {
+    const press = app.entryPress;
+    if (event.pointerId !== press?.pointerId) return;
+    if (type === "pointermove" && Math.hypot(event.clientX - press.x, event.clientY - press.y) <= 10) return;
+    clearTimeout(press.timer);
+    app.entryPress = null;
+    if (type === "pointerup" && press.held) {
+      app.drag.droppedAt = performance.now();
+      openEntryMenu(press.entry);
+    }
+  });
+}
+entriesBox.addEventListener("contextmenu", (event) => {
+  const entry = event.target.closest(".entry");
+  if (!entry) return;
+  event.preventDefault();
+  if (!app.entryPress) openEntryMenu(entry.dataset.entry); // a right-click; a long press opens the menu when it lifts
 });
 
 // The pen card: a stroke follows the pen, finger or mouse pressed on the paper. Once a pen has been seen on or above

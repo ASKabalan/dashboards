@@ -29,9 +29,10 @@ def notes_list(slug: str, status: str = "open") -> list:
     entries}]. anchor is the element of the page `path` that the comment is on, {type: 'CssSelector', value, text, tag,
     path, tree}: value is its CSS selector, text the start of its text (empty for an image or a chart), tag its tag
     name; an image also has alt, its description, and file, its path in the artifact. entries are the comment and its
-    replies, {id, author, at, text}, oldest first. Then each handwritten entry that has no transcript yet comes as an
-    image, after a line that names its thread and entry: read it, and store what it says with notes_transcribe, so that
-    later readers get the text. Answer with notes_reply; notes_resolve once it is dealt with.
+    replies, {id, author, at, text}, oldest first; an entry changed in the app has edited (when), and a comment deleted
+    in the app while its replies stay has deleted (when) and no text. Then each handwritten entry that has no transcript
+    yet comes as an image, after a line that names its thread and entry: read it, and store what it says with
+    notes_transcribe, so that later readers get the text. Answer with notes_reply; notes_resolve once it is dealt with.
     """
     threads = artifacts.notes_list(slug, status)
     content = [json.dumps(threads, ensure_ascii=False)]
