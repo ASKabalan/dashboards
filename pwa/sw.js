@@ -26,7 +26,11 @@ const PAGE_POLICY = "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob
   + "frame-ancestors 'self'; base-uri 'self'; form-action 'self'";
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(SHELL_CACHE).then((cache) => cache.addAll(SHELL_FILES)).then(() => self.skipWaiting()));
+  // from the site itself, not from the browser's cache, where GitHub Pages lets a file stay 10 minutes (max-age=600):
+  // an update within those minutes would otherwise keep files of the build before
+  event.waitUntil(caches.open(SHELL_CACHE)
+    .then((cache) => cache.addAll(SHELL_FILES.map((file) => new Request(file, {cache: "reload"}))))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (event) => {
