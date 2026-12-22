@@ -2,6 +2,7 @@
 // API, the outbox for writes made offline, and the bridge that artifact pages talk to (runtime/hub.js).
 import {clear, entries, read, remove, write} from "./lib/store.js";
 import {BLOB_CACHE, BLOB_KEY, GitHubError, base64, blob, decodeBase64, encodePath, github} from "./lib/github.js";
+import Atrament from "./lib/atrament.js";
 
 const ICONS = {
   more: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
@@ -949,31 +950,33 @@ function renderComments() {
 // notes/<thread>/<entry>.png and .json, and the entry's ink: {png, strokes, paper}.
 // Alignment straightens what was written and sets it on the paper's rules, by geometry alone (the app runs no model):
 // Auto aligns 2 s after the pen last left the paper, Manual when Align now is pressed; Undo takes an alignment back.
+// Atrament (github.com/jakubfiala/atrament, MIT) draws the strokes: its smoothing of the line, and its stroke width from
+// the pen's pressure (or, for a finger or a mouse, from its speed). The pen card's own pointer handling (palm rejection,
+// eraser, alignment) gives it the points, so Atrament's own pointer listeners are taken off (destroy). Atrament's low-pass
+// on the pressure (0.3 of the previous point's pressure, against faint stroke ends) is done here, where the previous
+// point is known: Atrament keeps that pressure only from its own listeners, so its own filter is set to 0.
+const INK_PRESSURE_SMOOTHING = 0.3; // Atrament's default pressureSmoothing
+const inkPen = new Atrament(document.querySelector("#ink canvas"), {pressureSmoothing: 0});
+inkPen.destroy();
 
 const INK_LINE = 32; // the height of a line of handwriting, in CSS pixels: the spacing of the lined paper's rules
 const INK_RULES = {lines: {step: 32, offset: 31.5}, squares: {step: 20, offset: 0.5}}; // the rules app.css draws: y = offset + k step
 
-// A stroke on a canvas in its colour ("ink": the colour given), each segment as wide as the pen pressed at its two ends
-// (a mouse or a finger: half pressure): from 0.4 to 1.6 times the stroke's size
-function drawStroke(context, stroke, ink) {
-  context.strokeStyle = context.fillStyle = stroke.color === "ink" ? ink : stroke.color;
-  const [first, ...rest] = stroke.points;
-  if (!rest.length) {
-    context.beginPath();
-    context.arc(first[0], first[1], stroke.size * (0.4 + first[2] * 1.2) / 2, 0, 2 * Math.PI);
-    context.fill();
-    return;
+// A stroke drawn by an Atrament in its colour ("ink": the colour given), its size as Atrament's weight: each point drawn
+// from where Atrament's smoothing left the line, as Atrament's README replays a recorded stroke. Returns where the line
+// ends, for the pen card to go on with the stroke being drawn.
+function drawStroke(pen, stroke, ink) {
+  pen.weight = stroke.size;
+  pen.color = stroke.color === "ink" ? ink : stroke.color;
+  const [x0, y0, p0] = stroke.points[0];
+  pen.beginStroke(x0, y0);
+  let [drawn, previous] = [{x: x0, y: y0}, p0];
+  for (const [x, y, pressure] of stroke.points) {
+    drawn = pen.draw(x, y, drawn.x, drawn.y, pressure - (pressure - previous) * INK_PRESSURE_SMOOTHING);
+    previous = pressure;
   }
-  context.lineCap = "round";
-  let previous = first;
-  for (const point of rest) {
-    context.lineWidth = stroke.size * (0.4 + (previous[2] + point[2]) * 0.6);
-    context.beginPath();
-    context.moveTo(previous[0], previous[1]);
-    context.lineTo(point[0], point[1]);
-    context.stroke();
-    previous = point;
-  }
+  pen.endStroke(drawn.x, drawn.y);
+  return drawn;
 }
 
 // The pen card's canvas at the paper's size, in device pixels, with every stroke
@@ -984,10 +987,11 @@ function redrawInk() {
   app.ink.height = canvas.clientHeight;
   canvas.width = Math.round(canvas.clientWidth * ratio);
   canvas.height = Math.round(canvas.clientHeight * ratio);
+  // resizing a canvas resets its drawing state: the round ends and joins Atrament set up are put back
   const context = canvas.getContext("2d");
-  context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  context.lineCap = context.lineJoin = "round";
   app.ink.screenInk = getComputedStyle(canvas).color;
-  for (const stroke of app.ink.strokes) drawStroke(context, stroke, app.ink.screenInk);
+  for (const stroke of app.ink.strokes) drawStroke(inkPen, stroke, app.ink.screenInk);
 }
 
 // The pen card's controls, and the comment box's pen buttons: pressed while a drawing waits to go with the comment or reply
@@ -1123,13 +1127,22 @@ async function saveInk(slug, thread, entry, drawing) {
   }
   const [width, height] = [right - left + 32, bottom - top + 32];
   const scale = Math.min(1568 / Math.max(width, height), Math.max(1, 400 / Math.max(width, height)));
-  const canvas = new OffscreenCanvas(Math.ceil(width * scale), Math.ceil(height * scale));
+  // drawn by its own Atrament, on a canvas laid out out of sight (Atrament measures the canvas in the page)
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.ceil(width * scale);
+  canvas.height = Math.ceil(height * scale);
+  canvas.style.cssText = `position: fixed; left: -100000px; top: 0; width: ${width}px; height: ${height}px`;
+  document.body.append(canvas);
+  const pen = new Atrament(canvas, {pressureSmoothing: 0});
+  pen.destroy();
   const context = canvas.getContext("2d");
   context.fillStyle = "#fff";
   context.fillRect(0, 0, canvas.width, canvas.height);
-  context.setTransform(scale, 0, 0, scale, (16 - left) * scale, (16 - top) * scale);
-  for (const stroke of drawing.strokes) drawStroke(context, stroke, "#111");
-  const png = await canvas.convertToBlob({type: "image/png"});
+  for (const stroke of drawing.strokes) {
+    drawStroke(pen, {...stroke, points: stroke.points.map(([x, y, pressure, t]) => [x - left + 16, y - top + 16, pressure, t])}, "#111");
+  }
+  const png = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+  canvas.remove();
   const folder = `notes/${thread}`;
   await write("outbox", `artifacts/${slug}/${folder}/${entry}.png`,
               {base64: base64(new Uint8Array(await png.arrayBuffer())), message: `Comment ${slug}: handwriting ${entry}`});
@@ -1574,7 +1587,7 @@ inkCanvas.addEventListener("pointerdown", (event) => {
   ink.active.stroke = {size: ink.size, color: ink.color, points: [point]};
   ink.strokes = [...ink.strokes, ink.active.stroke];
   ink.pending.push(ink.active.stroke);
-  drawStroke(inkCanvas.getContext("2d"), ink.active.stroke, ink.screenInk);
+  ink.active.drawn = drawStroke(inkPen, ink.active.stroke, ink.screenInk); // its first point; the moves below go on from it
 });
 inkCanvas.addEventListener("pointermove", (event) => {
   const active = app.ink.active;
@@ -1588,9 +1601,9 @@ inkCanvas.addEventListener("pointermove", (event) => {
       eraseAt(point[0], point[1]);
       continue;
     }
-    const previous = active.stroke.points.at(-1);
+    const previous = active.stroke.points.at(-1)[2];
     active.stroke.points.push(point);
-    drawStroke(inkCanvas.getContext("2d"), {...active.stroke, points: [previous, point]}, app.ink.screenInk);
+    active.drawn = inkPen.draw(point[0], point[1], active.drawn.x, active.drawn.y, point[2] - (point[2] - previous) * INK_PRESSURE_SMOOTHING);
   }
 });
 // Auto: the strokes are aligned 2 s after the pen (or the eraser) last left the paper; a stroke begun before then waits with them

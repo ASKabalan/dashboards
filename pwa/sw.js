@@ -7,7 +7,7 @@ import {blob, encodePath, github} from "./lib/github.js";
 
 const BUILD = "__BUILD__"; // replaced by the commit id when the site is deployed
 const SHELL_CACHE = `hub-shell-${BUILD}`;
-const SHELL_FILES = ["./", "index.html", "app.css", "app.js", "lib/store.js", "lib/github.js", "manifest.webmanifest",
+const SHELL_FILES = ["./", "index.html", "app.css", "app.js", "lib/store.js", "lib/github.js", "lib/atrament.js", "manifest.webmanifest",
                      "runtime/hub.js", "runtime/tokens.css", "runtime/dash.js", "runtime/d3.min.js",
                      "icons/icon.svg", "icons/icon-192.png",
                      "icons/icon-512.png", "icons/icon-maskable-512.png"];
