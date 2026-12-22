@@ -33,6 +33,7 @@ const app = {
   galleryHash: null,       // the gallery view that the viewer's back button returns to
   separatorEdit: null,     // {block, id}: the separator the dialog adds (id null) or changes
   drag: {press: null, active: null, droppedAt: 0}, // a press on the main page, and what it drags
+  folders: [],             // every folder, in the order of the main page, for the menus
 };
 
 function escapeHtml(text) {
@@ -391,14 +392,10 @@ function folderContent(container, folderNames, live) {
           dashboards: [...slugs.filter((slug) => !dashboards.includes(slug)), ...dashboards]};
 }
 
-// the folder tree of the menu on the left, in the order of the main page
-function folderTree(container, depth, folderNames, live, route) {
-  return folderContent(container, folderNames, live).folders.filter((item) => typeof item === "string").map((name) => {
-    const count = live.filter((m) => m.folder === name || m.folder?.startsWith(`${name}/`)).length;
-    const active = route.view === "folder" && route.value === name ? " active" : "";
-    return `<a class="nav-item${active}" style="--depth:${depth}" href="#/f/${encodeURIComponent(name)}">${escapeHtml(name.split("/").pop())}<span>${count}</span></a>`
-      + folderTree(name, depth + 1, folderNames, live, route);
-  }).join("");
+// every folder in the order of the main page, each followed by the folders inside it
+function folderOrder(container, folderNames, live) {
+  return folderContent(container, folderNames, live).folders.filter((item) => typeof item === "string")
+    .flatMap((name) => [name, ...folderOrder(name, folderNames, live)]);
 }
 
 // a line with its name on the left, among folders or among dashboards
@@ -440,15 +437,21 @@ function renderGallery() {
     const active = route.view === "tag" && route.value === tag ? " active" : "";
     return `<a class="tag${active}" href="#/t/${encodeURIComponent(tag)}">${escapeHtml(tag)} <span>${count}</span></a>`;
   }).join("");
+  app.folders = folderOrder("", folderNames, live);
+  const folderItems = app.folders.map((name) => {
+    const count = live.filter((m) => m.folder === name || m.folder?.startsWith(`${name}/`)).length;
+    const active = route.view === "folder" && route.value === name ? " active" : "";
+    return `<a class="nav-item${active}" style="--depth:${name.split("/").length - 1}" href="#/f/${encodeURIComponent(name)}">`
+      + `${escapeHtml(name.split("/").pop())}<span>${count}</span></a>`;
+  }).join("");
   const usage = app.usage ?? {usage: 0, quota: 0};
   document.querySelector("#sidebar").innerHTML = `<a class="nav-item${route.view === "home" ? " active" : ""}" href="#/">Home<span>${live.length}</span></a>`
     + `<a class="nav-item${route.view === "pinned" ? " active" : ""}" href="#/pinned">Pinned<span>${live.filter((m) => m.pinned).length}</span></a>`
-    + `<h2>Folders</h2>${folderTree("", 0, folderNames, live, route)}`
+    + `<h2>Folders</h2>${folderItems}`
     + (tagItems ? `<h2>Tags</h2><div class="tags">${tagItems}</div>` : "")
     + `<a class="nav-item${route.view === "archived" ? " active" : ""}" href="#/archived">Archived<span>${all.length - live.length}</span></a>`
     + `<a class="nav-item${route.view === "storage" ? " active" : ""}" id="storage-link" href="#/storage">Storage<span>${formatBytes(usage.usage)}</span></a>`
     + `<div class="usage-bar" id="storage-bar" aria-hidden="true"><i style="width:${usage.quota ? Math.max(1, 100 * usage.usage / usage.quota) : 0}%"></i></div>`;
-  document.querySelector("#folders").innerHTML = [...folderNames].sort().map((n) => `<option value="${escapeHtml(n)}">`).join("");
   document.querySelector(".brand").textContent = app.hub.title ?? "Dashboard";
 
   if (route.view === "storage") {
@@ -778,9 +781,26 @@ function openEditor(slug) {
   const form = document.querySelector("#edit-form");
   form.title.value = meta.title;
   form.folder.value = meta.folder ?? "";
+  document.querySelector("#folder-search").value = "";
+  renderFolderPicker();
   form.tags.value = (meta.tags ?? []).join(", ");
   form.description.value = meta.description ?? "";
   document.querySelector("#edit").showModal();
+  document.querySelector('#folder-list [aria-selected="true"]')?.scrollIntoView({block: "nearest"});
+}
+
+// The folder menu of "Rename, move or tag": the folders that match the search, a line, then No folder (the top
+// level). A search that names no folder offers it as a new one.
+function renderFolderPicker() {
+  const chosen = document.querySelector("#edit-form").folder.value;
+  const query = document.querySelector("#folder-search").value.trim().replace(/^\/+|\/+$/g, "");
+  const shown = app.folders.filter((name) => name.toLowerCase().includes(query.toLowerCase()));
+  document.querySelector("#folder-list").innerHTML = (query && !app.folders.includes(query)
+    ? `<button type="button" class="picker-item" role="option" data-folder="${escapeHtml(query)}" aria-selected="${chosen === query}">New folder: ${escapeHtml(query)}</button>` : "")
+    + shown.map((name) => `<button type="button" class="picker-item" role="option" data-folder="${escapeHtml(name)}" aria-selected="${chosen === name}"`
+      + ` style="--depth:${query ? 0 : name.split("/").length - 1}">${escapeHtml(query ? name : name.split("/").pop())}</button>`).join("")
+    + '<hr class="picker-rule">'
+    + `<button type="button" class="picker-item" role="option" data-folder="" aria-selected="${chosen === ""}">No folder</button>`;
 }
 
 document.addEventListener("click", async (event) => {
@@ -896,6 +916,18 @@ document.querySelector("#keep").addEventListener("click", () => {
 document.querySelector("#versions").addEventListener("change", (event) => chooseVersion(event.target.value));
 document.querySelector("#fullscreen").addEventListener("click", () => document.querySelector("#frame").requestFullscreen?.());
 document.querySelector("#search").addEventListener("input", renderGallery);
+document.querySelector("#folder-search").addEventListener("input", renderFolderPicker);
+document.querySelector("#folder-search").addEventListener("keydown", (event) => {
+  if (event.key !== "Enter") return;
+  event.preventDefault(); // Enter takes the first folder of the menu, instead of saving
+  document.querySelector("#folder-list .picker-item")?.click();
+});
+document.querySelector("#folder-list").addEventListener("click", (event) => {
+  const choice = event.target.closest(".picker-item");
+  if (!choice) return;
+  document.querySelector("#edit-form").folder.value = choice.dataset.folder;
+  renderFolderPicker();
+});
 document.querySelector("#menu").addEventListener("click", () => document.body.classList.toggle("nav-open"));
 document.querySelector("#sidebar").addEventListener("click", (event) => {
   if (event.target.closest("a")) document.body.classList.remove("nav-open");

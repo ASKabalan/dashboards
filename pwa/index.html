@@ -85,8 +85,15 @@
   <form id="edit-form" method="dialog">
     <h2>Rename, move or tag</h2>
     <label>Title<input name="title" required></label>
-    <label>Folder<input name="folder" list="folders" placeholder="Research/Spherical, or empty for the top level" autocomplete="off"></label>
-    <datalist id="folders"></datalist>
+    <div class="field">
+      <span class="field-label">Folder</span>
+      <input type="hidden" name="folder">
+      <div class="picker-search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15.5 15.5L21 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <input id="folder-search" type="search" placeholder="Search folders" autocomplete="off" aria-label="Search folders">
+      </div>
+      <div class="picker-list" id="folder-list" role="listbox" aria-label="Folders"></div>
+    </div>
     <label>Tags, separated by commas<input name="tags" autocomplete="off"></label>
     <label>Description<textarea name="description" rows="3"></textarea></label>
     <div class="row"><button value="save" class="primary">Save</button><button value="cancel">Cancel</button></div>
