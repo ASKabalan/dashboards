@@ -9,7 +9,7 @@ The hub keeps each artifact in a folder of the user's private GitHub repository.
 
 Two interfaces do the same things:
 - the `dashboard` command, which prints JSON;
-- the MCP server `dashboard`, whose tools have the same names (`publish`, `check`, `list_artifacts`, `get_artifact`, `pull_artifact`, `organize`, `delete_artifact`, `db_list`, `db_get`, `db_set`, `db_delete`, `guide`).
+- the MCP server `dashboard`, whose tools have the same names (`publish`, `check`, `list_artifacts`, `get_artifact`, `pull_artifact`, `organize`, `delete_artifact`, `db_list`, `db_get`, `db_set`, `db_delete`, `notes_list`, `notes_reply`, `notes_resolve`, `guide`).
 
 Use whichever your harness offers. The steps below show the command.
 
@@ -19,8 +19,8 @@ Keep scratch files in `~/.cache/skills/dashboard/`.
 
 Run `dashboard list`.
 - It prints a list (maybe empty): go on.
-- It prints `{"error": "No hub is configured ..."}`: do section 6 (Setup), then come back.
-- `dashboard: command not found`: do section 6.
+- It prints `{"error": "No hub is configured ..."}`: do section 7 (Setup), then come back.
+- `dashboard: command not found`: do section 7.
 
 ## 1. Publish something new
 
@@ -78,7 +78,19 @@ Pages keep data as JSON documents in collections, e.g. the `comments` of a code-
    `db set` replaces the whole document. For long JSON, write it to a file and pass `--file PATH`.
 4. `dashboard db delete SLUG COLLECTION DOC` removes one document.
 
-## 5. Reference pages
+## 5. Read and answer comments
+
+The user comments on an artifact in the app, on a passage of a page or on the whole page. A page's own comments (e.g. a code-diff page's `comments` collection) are page data: section 4.
+
+1. `dashboard notes list SLUG` prints the open threads: `[{"id", "status", "anchor", "entries"}]`. `anchor.exact` is the passage commented on, in the page `anchor.path`; without `exact` the comment is on the whole page. `entries` are the comment and its replies, oldest first. `--status all` lists the resolved ones too.
+2. Do what the comment asks, usually by changing the page and publishing a new version (section 2).
+3. Answer in the thread with what you did:
+   ```
+   dashboard notes reply SLUG THREAD --text "..." --author "HARNESS (MODEL)"
+   ```
+4. Once the comment is dealt with: `dashboard notes resolve SLUG THREAD`.
+
+## 6. Reference pages
 
 `references/` holds:
 - `page.md`: how to write a page that works in the hub;
@@ -88,7 +100,7 @@ Pages keep data as JSON documents in collections, e.g. the `comments` of a code-
 
 `dashboard guide TOPIC` prints the same pages.
 
-## 6. Setup (once per machine)
+## 7. Setup (once per machine)
 
 1. Install the tools: `uv tool install "git+https://github.com/ASKabalan/dashboards#subdirectory=hub"`. Check: `dashboard --help` prints the commands.
 2. Ask the user for the repository: OWNER/NAME of a private GitHub repository for the hub. If they have none, offer to create one.

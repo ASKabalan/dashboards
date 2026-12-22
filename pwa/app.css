@@ -62,6 +62,33 @@ svg { width: 22px; height: 22px; fill: currentColor; }
 #viewer .bar { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
 #viewer-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #frame { flex: 1; width: 100%; border: 0; background: var(--hub-bg); }
+.viewer-body { flex: 1; display: flex; min-height: 0; position: relative; }
+#comments-button { position: relative; }
+#comments-button[aria-pressed="true"] { color: var(--hub-accent); }
+#comments-button .badge { position: absolute; top: 5px; right: 3px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px;
+                          background: var(--hub-accent); color: var(--hub-accent-fg); font-size: 11px; font-weight: 600; line-height: 17px; text-align: center; }
+#comments { flex: none; width: 360px; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--hub-border); background: var(--hub-bg); }
+.comments-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 4px 4px 16px; border-bottom: 1px solid var(--hub-border); }
+.comments-head h2 { margin: 0; font-size: 17px; }
+#comment-list { flex: 1; min-height: 0; overflow-y: auto; display: grid; align-content: start; gap: 12px; padding: 12px 16px; }
+#comment-list .hint, #comment-list summary { margin: 0; font-size: 14px; color: var(--hub-muted); }
+#comment-list details .thread { margin-top: 12px; }
+.thread { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--hub-border); border-radius: 10px; background: var(--hub-surface); }
+.thread.flash { outline: 2px solid var(--hub-accent); }
+.thread-anchor { margin: 0; min-height: 0; padding: 0 0 0 8px; border: 0; border-left: 3px solid rgb(255 196 0); border-radius: 0; background: none;
+                 text-align: left; font-size: 14px; color: var(--hub-muted); overflow-wrap: anywhere; }
+.thread-anchor.missing::after { content: " (text not found)"; color: var(--hub-danger); }
+.entry-head { font-size: 13px; color: var(--hub-muted); }
+.entry-head strong { color: var(--hub-fg); }
+.entry p { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.reply { display: flex; gap: 8px; align-items: flex-end; }
+.reply textarea { min-height: 40px; padding: 8px 10px; resize: vertical; }
+.reply button, .thread .row button { min-height: 36px; }
+#comment-form { display: grid; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--hub-border); }
+#comment-quote { margin: 0; font-size: 14px; color: var(--hub-muted); overflow-wrap: anywhere; }
+.link, .link:hover { min-height: 0; padding: 0; border: 0; background: none; color: var(--hub-accent); text-decoration: underline; }
+.comment-bar { display: flex; gap: 8px; padding: 10px 16px; padding-bottom: max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--hub-border); }
+.comment-bar button svg { width: 18px; height: 18px; margin-right: 8px; vertical-align: -3px; }
 
 #settings { max-width: 640px; margin: 0 auto; padding: 20px 16px 60px; display: grid; gap: 18px; }
 .panel { background: var(--hub-surface); border: 1px solid var(--hub-border); border-radius: var(--hub-radius); padding: 18px; display: grid; gap: 14px; }
@@ -149,5 +176,6 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / .35); }
   .grid, .arranged { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
   .arranged.folders { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
   #keep { padding: 0 10px; }
+  #comments { position: absolute; inset: 0; width: auto; border-left: 0; z-index: 2; } /* over the page */
 }
 @media (min-width: 761px) { #menu { display: none; } }

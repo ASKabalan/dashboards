@@ -99,6 +99,21 @@ def main():
     q.add_argument("collection")
     q.add_argument("doc")
 
+    p = commands.add_parser("notes", help="read and answer the comments the user left on an artifact in the app")
+    notes_commands = p.add_subparsers(dest="notes_command", required=True, metavar="NOTES_COMMAND")
+    q = notes_commands.add_parser("list", help="the comment threads, open ones by default")
+    q.add_argument("slug")
+    q.add_argument("--status", choices=["open", "resolved", "all"], default="open")
+    q = notes_commands.add_parser("reply", help="answer a thread")
+    q.add_argument("slug")
+    q.add_argument("thread")
+    q.add_argument("--text", required=True)
+    q.add_argument("--author", required=True, help="who answers, e.g. 'Claude Code' or 'opencode (GLM 5.4)'")
+    q = notes_commands.add_parser("resolve", help="mark a thread resolved, once what it asks for is done")
+    q.add_argument("slug")
+    q.add_argument("thread")
+    q.add_argument("--reopen", action="store_true", help="reopen it instead")
+
     p = commands.add_parser("write", help="copy a folder over an artifact's files and delete paths, in one commit")
     p.add_argument("slug")
     p.add_argument("source_dir")
@@ -141,6 +156,12 @@ def main():
             result = artifacts.db_set(args.slug, args.collection, args.doc, json.loads(text))
         elif args.command == "db" and args.db_command == "delete":
             result = artifacts.db_delete(args.slug, args.collection, args.doc)
+        elif args.command == "notes" and args.notes_command == "list":
+            result = artifacts.notes_list(args.slug, args.status)
+        elif args.command == "notes" and args.notes_command == "reply":
+            result = artifacts.notes_reply(args.slug, args.thread, args.text, args.author)
+        elif args.command == "notes" and args.notes_command == "resolve":
+            result = artifacts.notes_resolve(args.slug, args.thread, args.reopen)
         elif args.command == "write":
             result = artifacts.write_files(args.slug, args.source_dir, args.delete, args.message)
         else:

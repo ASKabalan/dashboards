@@ -12,12 +12,12 @@ artifacts/<slug>/artifact.json               the artifact's metadata (below)
 artifacts/<slug>/index.html                  the page, and every file it loads, by relative paths
 artifacts/<slug>/db/<collection>/<doc>.json  page data, written by the page or by an agent
 artifacts/<slug>/assets/                     files written after publishing (a job's traces and plots)
-artifacts/<slug>/notes/                      annotations
+artifacts/<slug>/notes/<thread>.json         comment threads left in the app (below)
 ```
 
 - `<slug>` is the artifact's id: lowercase letters, digits and dashes, at most 80 characters. It never changes, even when the title does.
 - A version of an artifact is a commit that changed its own files. Changes to `artifact.json`, `db/`, `assets/` and `notes/` do not make a new version, and publishing a new version keeps them.
-- Commits made by the tools start with `Publish`, `Update`, `Organise`, `Data`, `Write` or `Delete`, then the slug.
+- Commits made by the tools start with `Publish`, `Update`, `Organise`, `Data`, `Comment`, `Write` or `Delete`, then the slug.
 
 ## artifact.json
 
@@ -47,6 +47,27 @@ artifacts/<slug>/notes/                      annotations
 top level) it holds the order of the folders inside it and of its dashboards, with the separators placed among
 them. Folders and dashboards it does not list come first: folders by name, dashboards newest first. The tools
 keep `layout` as it is.
+
+## Comments: `notes/<thread>.json`
+
+The app writes one file per comment thread. Agents read them with `dashboard notes list` and answer with `dashboard notes reply` and `dashboard notes resolve`.
+
+```json
+{
+  "id": "20261222T150000-ab12cd",
+  "status": "open",
+  "created": "2026-12-22T15:00:00.000Z",
+  "anchor": {"type": "TextQuoteSelector", "exact": "the quoted passage", "prefix": "the words before ",
+             "suffix": " and after", "path": "index.html", "tree": "<git id of the artifact's folder>"},
+  "entries": [
+    {"id": "mjgk2a1x-4f2a9c", "author": "Wassim", "at": "2026-12-22T15:00:00.000Z", "text": "the comment"},
+    {"id": "4be1c9d02a77", "author": "Claude Code", "at": "2026-12-22T15:20:00Z", "text": "a reply"}
+  ]
+}
+```
+
+- `anchor` is a W3C Web Annotation Text Quote Selector (`exact`, `prefix`, `suffix`) on the page `path` of the artifact, in the text of its body (scripts and styles left out) with each run of white space as one space; or `{"type": "Page", "path": ..., "tree": ...}` for a comment on the whole page. `tree` is the version the comment was made on.
+- `status` is `open` or `resolved`. `entries` are the comment and its replies, oldest first. A reply adds an entry; the app merges entries by `id`, so a reply from the app and one from an agent made at the same time are both kept.
 
 ## Making one
 

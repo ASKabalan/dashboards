@@ -3,7 +3,7 @@
 An artifact is the folder artifacts/<slug>/ of the data repository: artifact.json (its metadata), the files of
 the page (index.html and everything it loads, by relative paths), db/<collection>/<doc>.json (page data,
 written by the page or by an agent), assets/ (files written after publishing, such as a job's traces) and
-notes/ (annotations).
+notes/ (the comment threads the user leaves on it in the app, which agents answer).
 
 Each public function is also an MCP tool: its docstring is the tool's description.
 """
@@ -14,6 +14,7 @@ import json
 import os
 import pathlib
 import re
+import secrets
 import shutil
 import subprocess
 import tempfile
@@ -508,6 +509,70 @@ def db_delete(slug: str, collection: str, doc: str) -> dict:
         commit = commit_and_push(clone, config, [str(path.relative_to(clone))],
                                  f"Data {slug}: delete {collection}/{doc}")
     return {"slug": slug, "collection": collection, "doc": doc, "deleted": True, "commit": commit}
+
+
+def notes_list(slug: str, status: str = "open") -> list:
+    """List the comments the user left on an artifact in the hub app, one thread per comment with its replies.
+
+    status: 'open' (the default), 'resolved' or 'all'. Returns [{id, status, created, anchor, entries}]: anchor is
+    {type: 'TextQuoteSelector', exact, prefix, suffix, path, tree} for a comment on a passage (exact is the passage
+    of the page `path`), or {type: 'Page', path, tree} for one on the whole page; entries are the comment and its
+    replies, {id, author, at, text}, oldest first. Answer with notes_reply; notes_resolve once it is dealt with.
+    """
+    if status not in ("open", "resolved", "all"):
+        raise HubError("status is 'open', 'resolved' or 'all'")
+    config = load_config()
+    clone = ensure_clone(config)
+    with locked(clone):
+        pull(clone)
+        if not (clone / "artifacts" / slug / "artifact.json").exists():
+            raise HubError(f"There is no artifact {slug!r}. List them with list_artifacts.")
+        threads = [json.loads(p.read_text()) for p in sorted((clone / "artifacts" / slug / "notes").glob("*.json"))]
+    return [t for t in threads if status == "all" or t.get("status", "open") == status]
+
+
+def notes_reply(slug: str, thread: str, text: str, author: str) -> dict:
+    """Answer a comment thread of an artifact; the user reads the reply in the app's Comments panel.
+
+    thread: the thread's id, from notes_list. author: who answers, e.g. 'Claude Code' or 'opencode (GLM 5.4)'.
+    """
+    if not DOC_ID.fullmatch(thread):
+        raise HubError("thread is the id of a thread from notes_list")
+    if not text.strip() or not author.strip():
+        raise HubError("text and author must not be empty")
+    config = load_config()
+    clone = ensure_clone(config)
+    with locked(clone):
+        pull(clone)
+        path = clone / "artifacts" / slug / "notes" / f"{thread}.json"
+        if not path.exists():
+            raise HubError(f"{slug} has no comment thread {thread!r}. List them with notes_list.")
+        data = json.loads(path.read_text())
+        entry = {"id": secrets.token_hex(6), "author": author.strip(), "at": now_iso(), "text": text.strip()}
+        data["entries"] = [*data.get("entries", []), entry]
+        path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        commit = commit_and_push(clone, config, [str(path.relative_to(clone))], f"Comment {slug}: reply to {thread}")
+    return {"slug": slug, "thread": thread, "entry": entry["id"], "commit": commit}
+
+
+def notes_resolve(slug: str, thread: str, reopen: bool = False) -> dict:
+    """Mark a comment thread of an artifact as resolved, once what it asks for is done; reopen=True reopens it."""
+    if not DOC_ID.fullmatch(thread):
+        raise HubError("thread is the id of a thread from notes_list")
+    status = "open" if reopen else "resolved"
+    config = load_config()
+    clone = ensure_clone(config)
+    with locked(clone):
+        pull(clone)
+        path = clone / "artifacts" / slug / "notes" / f"{thread}.json"
+        if not path.exists():
+            raise HubError(f"{slug} has no comment thread {thread!r}. List them with notes_list.")
+        data = json.loads(path.read_text())
+        data["status"] = status
+        path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        commit = commit_and_push(clone, config, [str(path.relative_to(clone))],
+                                 f"Comment {slug}: {'reopen' if reopen else 'resolve'} {thread}")
+    return {"slug": slug, "thread": thread, "status": status, "commit": commit}
 
 
 def write_files(slug: str, source_dir: str, delete: list[str] | None = None, message: str | None = None) -> dict:
