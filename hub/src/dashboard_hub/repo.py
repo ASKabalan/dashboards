@@ -96,8 +96,9 @@ def commit_and_push(clone, config, paths, message):
 
 
 def artifact_version(clone, slug):
-    """The last commit that changed the artifact's own files; its metadata, page data and notes do not count."""
+    """The last commit that changed the artifact's own files; its metadata, page data, assets and notes do not
+    count."""
     return subprocess.run(["git", "-C", str(clone), "log", "-1", "--format=%H", "--", f"artifacts/{slug}",
                            f":(exclude)artifacts/{slug}/artifact.json", f":(exclude)artifacts/{slug}/db",
-                           f":(exclude)artifacts/{slug}/notes"],
+                           f":(exclude)artifacts/{slug}/assets", f":(exclude)artifacts/{slug}/notes"],
                           check=True, capture_output=True, text=True).stdout.strip() or None

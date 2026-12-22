@@ -69,14 +69,29 @@ def test_publish_update_organise_and_page_data(hub_env):
     assert run_dashboard(env, "db", "list", "spherical-backbones", "comments") == [{"id": "c-1",
                                                                                    "data": {"body": "first"}}]
 
+    synced = tmp / "synced"
+    (synced / "db" / "comments").mkdir(parents=True)
+    (synced / "assets" / "traces").mkdir(parents=True)
+    (synced / "db" / "comments" / "c-3.json").write_text('{"body": "third"}')
+    (synced / "assets" / "traces" / "run.out.txt").write_text("step 1\n")
+    written = run_dashboard(env, "write", "spherical-backbones", str(synced), "--delete", "db/comments/c-1.json",
+                            "--message", "Data spherical-backbones: sync")
+    assert written["written"] == 2 and written["deleted"] == 1
+
     got = run_dashboard(env, "get", "spherical-backbones")
-    assert got["version"] == second["version"], "organising and page data do not make a new version"
+    assert got["version"] == second["version"], "organising, page data and assets do not make a new version"
     assert sorted(got["files"]) == ["app.js", "figures/a.png", "index.html"]
-    assert got["db"] == {"comments": 1} and got["update"] == "/redo it"
+    assert got["db"] == {"comments": 1} and got["assets"] == 1 and got["update"] == "/redo it"
     assert got["artifact"]["folder"] == "Research/Spherical" and got["artifact"]["source"] == {"update": "/redo it"}
 
+    (page / "app.js").write_text("console.log(3)")
+    third = run_dashboard(env, "publish", str(page), "--slug", "spherical-backbones", "--base-version",
+                          second["version"])
+    assert third["changed"] is True
+    assert run_dashboard(env, "get", "spherical-backbones")["assets"] == 1, "a new version keeps the assets"
+
     pulled = run_dashboard(env, "pull", "spherical-backbones", str(tmp / "pulled"))
-    assert pulled["version"] == second["version"]
+    assert pulled["version"] == third["version"]
     assert sorted(str(p.relative_to(tmp / "pulled")) for p in (tmp / "pulled").rglob("*") if p.is_file()) == [
         "app.js", "figures/a.png", "index.html"]
 

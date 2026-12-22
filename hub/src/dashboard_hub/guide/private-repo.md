@@ -11,11 +11,12 @@ hub.json                                     the hub's title and its list of fol
 artifacts/<slug>/artifact.json               the artifact's metadata (below)
 artifacts/<slug>/index.html                  the page, and every file it loads, by relative paths
 artifacts/<slug>/db/<collection>/<doc>.json  page data, written by the page or by an agent
+artifacts/<slug>/assets/                     files written after publishing (a job's traces and plots)
 artifacts/<slug>/notes/                      annotations
 ```
 
 - `<slug>` is the artifact's id: lowercase letters, digits and dashes, at most 80 characters. It never changes, even when the title does.
-- A version of an artifact is a commit that changed its own files. Changes to `artifact.json`, `db/` and `notes/` do not make a new version.
+- A version of an artifact is a commit that changed its own files. Changes to `artifact.json`, `db/`, `assets/` and `notes/` do not make a new version, and publishing a new version keeps them.
 - Commits made by the tools start with `Publish`, `Update`, `Organise`, `Data`, `Write` or `Delete`, then the slug.
 
 ## artifact.json

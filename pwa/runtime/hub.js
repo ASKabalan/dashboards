@@ -109,6 +109,8 @@
     },
     async use(name) {
       if (name === "db") return database;
+      // files written after publishing, under the artifact's assets/ folder (e.g. a job's traces)
+      if (name === "assets") return {delete: (path) => send("delete-asset", {path})};
       const welcome = await hello;
       if (name === "user") return {id: async () => welcome.user.id, name: async () => welcome.user.name};
       if (name === "params") {

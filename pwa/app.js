@@ -133,10 +133,11 @@ async function loadHubFiles() {
   }
 }
 
-// the page's own files, without its metadata, page data and notes: they decide whether the page changed
+// the page's own files, without its metadata, page data, files written since (assets/) and notes: they
+// decide whether the page changed
 function pageFilesKey(manifest) {
   return JSON.stringify(Object.entries(manifest?.files ?? {})
-    .filter(([path]) => path !== "artifact.json" && !path.startsWith("db/") && !path.startsWith("notes/"))
+    .filter(([path]) => path !== "artifact.json" && !["db/", "assets/", "notes/"].some((area) => path.startsWith(area)))
     .map(([path, file]) => `${path}:${file.sha}`).sort());
 }
 
@@ -419,7 +420,9 @@ function openViewer(slug, tree, path, params, reload) {
   const before = app.viewing;
   app.viewing = {slug, tree: shownTree, latest: !tree, path: entry, params,
                  subscriptions: before?.slug === slug && before?.tree === shownTree && before?.path === entry && !reload ? before.subscriptions : new Set()};
-  const source = `view/${slug}/${shownTree}/${encodePath(entry)}`;
+  // the page reads its params from its own address as it starts (dash.params)
+  const query = new URLSearchParams(params ?? {}).toString();
+  const source = `view/${slug}/${shownTree}/${encodePath(entry)}${query ? `?${query}` : ""}`;
   if (reload || frame.getAttribute("src") !== source) frame.setAttribute("src", source);
   renderViewerBar();
   if (navigator.onLine) loadVersions();
@@ -491,6 +494,17 @@ async function answerPage(message) {
     viewing.params = message.params;
     const query = new URLSearchParams(message.params).toString();
     history.replaceState(null, "", `#/a/${viewing.slug}${viewing.latest ? "" : `@${viewing.tree}`}${query ? `?${query}` : ""}`);
+    return null;
+  }
+  if (message.op === "delete-asset") {
+    if (!viewing.latest) throw Object.assign(new Error("An older version is read-only."), {code: "invalid_argument"});
+    const parts = String(message.path ?? "").split("/");
+    if (parts[0] !== "assets" || parts.length < 2 || parts.some((part) => part === "" || part === "." || part === "..")) {
+      throw Object.assign(new Error("An asset is a path under assets/, e.g. assets/plots/loss.png."), {code: "invalid_argument"});
+    }
+    await write("outbox", `artifacts/${viewing.slug}/${parts.join("/")}`, {content: null, message: `Data ${viewing.slug}: delete ${parts.join("/")}`});
+    flushSoon();
+    renderStatus();
     return null;
   }
   if (!ID.test(message.collection ?? "") || (message.doc !== undefined && !ID.test(message.doc))) {

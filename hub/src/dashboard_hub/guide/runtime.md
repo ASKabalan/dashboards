@@ -34,6 +34,15 @@ const doc = await comments.doc("c-1").get();                   // {id, exists, d
 - When two devices write the same document, the last write wins.
 - Keep each document under 1 MB. Put large data in files beside the page instead.
 
+## Files written after publishing: `hub.use("assets")`
+
+An artifact's `assets/` folder holds files that change without making a new version of the page, such as a job's traces and plots, written by an agent with `dashboard write`. The page links to them by relative paths (`assets/traces/123.out.txt`), and the app serves the newest copy it has listed.
+
+```js
+const assets = await hub.use("assets");
+await assets.delete("assets/traces/123.out.txt");   // removed from the hub at the next sync of the app
+```
+
 ## The user: `hub.use("user")`
 
 ```js
@@ -62,4 +71,21 @@ hub.artifact;                    // {slug, title, tree}: tree is the git id of t
 
 ## The dash runtime
 
-Pages published with `runtime: ["dash"]` also get `window.dash`, for pages written for claude.ai's dash runtime (the jobs dashboard): `dash.data`, `dash.calc`, `dash.draw`, `dash.params`, `dash.setParams`, and the `data-source`, `data-draw`, `data-row` and `data-field` attributes. New pages use `hub.use` instead.
+Pages published with `runtime: ["dash"]` (CLI: `--runtime dash`) also get d3 7.9.2 as `window.d3` and `window.dash`, the part of claude.ai's dashboard runtime that the jobs dashboard uses. A dataset is the page-data collection of the same name: each of its documents is a row.
+
+```js
+dash.calc("totals", {inputs: ["jobs"], fn: (jobs) => [{running: d3.sum(jobs, (r) => r.n_running)}]});
+dash.draw("t-running", (el) => {            // fills every element with data-draw="t-running"
+  const t = dash.data("totals");             // {status: "loading" | "ok" | "error", data, message}
+  el.textContent = t.status === "ok" ? String(t.data[0].running) : "—";
+});
+dash.params();                               // {subject: "s2fft"}: from the app's address
+dash.setParams({subject: "s2fft"});          // merges, updates the address, draws again
+dash.colors[0];                              // "var(--hub-chart-1)": set it as a style
+```
+
+- `dash.data(id)` loads the collection `id` when first read. Until it arrives, `status` is `"loading"` and `data` is `[]` (`null` for a calc).
+- `dash.calc(id, {inputs, fn})`: `fn` gets each input's rows (datasets or other calcs) and returns plain data, read like a dataset. It runs again when an input or a param changes.
+- `dash.draw(name, fn)` runs `fn(el)` once the page's scripts have run, then again whenever data, a param or the window's width changes; `dash.draw(name)` runs it again now.
+- The `data-source`, `data-field`, `data-where` and `data-row` attributes may stay in a page; the hub does not use them.
+- New pages use `hub.use` instead.

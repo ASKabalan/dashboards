@@ -2,7 +2,8 @@
 
 An artifact is the folder artifacts/<slug>/ of the data repository: artifact.json (its metadata), the files of
 the page (index.html and everything it loads, by relative paths), db/<collection>/<doc>.json (page data,
-written by the page or by an agent) and notes/ (annotations).
+written by the page or by an agent), assets/ (files written after publishing, such as a job's traces) and
+notes/ (annotations).
 
 Each public function is also an MCP tool: its docstring is the tool's description.
 """
@@ -29,7 +30,7 @@ PACKAGE = pathlib.Path(__file__).parent
 MEDIA = {".mp4": "video", ".webm": "video", ".mov": "video", ".png": "image", ".jpg": "image", ".jpeg": "image",
          ".gif": "image", ".svg": "image", ".webp": "image", ".pdf": "pdf"}
 KINDS = ("page", "document", "dashboard", "code-diff", "study-guide", "media")
-KEEP = {"db", "notes", "artifact.json"}
+KEEP = {"db", "assets", "notes", "artifact.json"}
 WARN_BYTES, MAX_BYTES = 50 * 2**20, 100 * 2**20
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,79}")
 VERSION = re.compile(r"[0-9a-f]{7,40}")
@@ -264,7 +265,8 @@ def publish(source: str, slug: str | None = None, title: str | None = None, desc
             files_changed = subprocess.run(
                 ["git", "-C", str(clone), "status", "--porcelain", "--", f"artifacts/{slug}",
                  f":(exclude)artifacts/{slug}/artifact.json", f":(exclude)artifacts/{slug}/db",
-                 f":(exclude)artifacts/{slug}/notes"], check=True, capture_output=True, text=True).stdout.strip() != ""
+                 f":(exclude)artifacts/{slug}/assets", f":(exclude)artifacts/{slug}/notes"],
+                check=True, capture_output=True, text=True).stdout.strip() != ""
             meta.update({
                 "title": title,
                 "description": description if description is not None else meta.get("description", ""),
@@ -349,7 +351,8 @@ def get_artifact(slug: str) -> dict:
     """Read an artifact's metadata, version, file list and page-data collections, and how to update it.
 
     Returns artifact (its artifact.json), version (give it as base_version to publish a new version), url,
-    files, db (collection: number of documents), notes (number) and update: the command that rebuilds it.
+    files, db (collection: number of documents), assets and notes (numbers of files) and update: the command
+    that rebuilds it.
     """
     config = load_config()
     clone = ensure_clone(config)
@@ -366,15 +369,16 @@ def get_artifact(slug: str) -> dict:
         db = ({c.name: len(list(c.glob("*.json"))) for c in sorted((folder / "db").iterdir()) if c.is_dir()}
               if (folder / "db").exists() else {})
         notes = len(list((folder / "notes").glob("*.json"))) if (folder / "notes").exists() else 0
+        assets = sum(1 for path in listing if path.startswith(f"artifacts/{slug}/assets/"))
         version = artifact_version(clone, slug)
     return {"artifact": meta, "version": version, "url": f"{config['viewer']}#/a/{slug}", "files": files,
-            "db": db, "notes": notes,
+            "db": db, "assets": assets, "notes": notes,
             "update": meta.get("source", {}).get("update") or f"pull_artifact {slug} into a folder, edit it, then "
                                                                f"publish it with slug {slug} and base_version {version}"}
 
 
 def pull_artifact(slug: str, dest: str) -> dict:
-    """Copy an artifact's files (not its page data or notes) into dest, a new or empty folder, to edit them.
+    """Copy an artifact's files (not its page data, assets or notes) into dest, a new or empty folder, to edit them.
 
     Then publish dest with the same slug and the returned version as base_version.
     """
@@ -508,7 +512,9 @@ def db_delete(slug: str, collection: str, doc: str) -> dict:
 def write_files(slug: str, source_dir: str, delete: list[str] | None = None, message: str | None = None) -> dict:
     """Copy a folder's tree over the artifact's folder and delete the given paths, in one commit.
 
-    For scripts that keep an artifact up to date (the jobs sync): page data under db/, data files, traces.
+    For scripts that keep an artifact up to date (the jobs sync): page data under db/<collection>/<doc>.json
+    and files under assets/ (traces, plots), which the page links to as assets/<path>. Neither makes a new
+    version of the page.
     """
     source_dir = pathlib.Path(source_dir).expanduser().resolve()
     if (source_dir / "artifact.json").exists():

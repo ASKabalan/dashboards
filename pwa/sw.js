@@ -1,13 +1,15 @@
 // The hub app's service worker. It keeps the app itself offline, and serves the files of artifacts under
 // view/<slug>/<tree>/<path>: from the device when it has them, otherwise from GitHub, keeping a copy.
-// <tree> is the git id of the artifact's folder, so a URL always shows the same files.
+// <tree> is the git id of the artifact's folder, so a URL always shows the same files, except under assets/:
+// files written after publishing (traces, plots), served from the newest copy the app has listed.
 import {read, write} from "./lib/store.js";
 import {blob, encodePath, github} from "./lib/github.js";
 
 const BUILD = "__BUILD__"; // replaced by the commit id when the site is deployed
 const SHELL_CACHE = `hub-shell-${BUILD}`;
 const SHELL_FILES = ["./", "index.html", "app.css", "app.js", "lib/store.js", "lib/github.js", "manifest.webmanifest",
-                     "runtime/hub.js", "runtime/tokens.css", "icons/icon.svg", "icons/icon-192.png",
+                     "runtime/hub.js", "runtime/tokens.css", "runtime/dash.js", "runtime/d3.min.js",
+                     "icons/icon.svg", "icons/icon-192.png",
                      "icons/icon-512.png", "icons/icon-maskable-512.png"];
 const TYPES = {
   html: "text/html; charset=utf-8", htm: "text/html; charset=utf-8", css: "text/css; charset=utf-8",
@@ -55,7 +57,9 @@ async function serveArtifactFile(request, local, scope) {
       manifest = {files: Object.fromEntries(listing.tree.filter((e) => e.type === "blob").map((e) => [e.path, {sha: e.sha, size: e.size}]))};
       await write("manifests", tree, manifest);
     }
-    const file = manifest.files[path];
+    const record = path.startsWith("assets/") ? await read("meta", slug) : null;
+    const latest = record ? await read("manifests", record.tree) : null;
+    const file = latest?.files[path] ?? manifest.files[path];
     if (!file) {
       return new Response(`${path} is not one of this artifact's files.`, {status: 404, headers: {"Content-Type": "text/plain; charset=utf-8"}});
     }
@@ -68,7 +72,8 @@ async function serveArtifactFile(request, local, scope) {
       const attributes = {slug, title: meta.title ?? slug, tree, path, theme: theme ?? "auto", shell: scope.href};
       const data = Object.entries(attributes).map(([k, v]) => ` data-${k}="${String(v).replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"`).join("");
       const tags = `<link rel="stylesheet" href="${scope.href}runtime/tokens.css"><script src="${scope.href}runtime/hub.js"${data}></script>`
-        + ((meta.runtime ?? []).includes("dash") ? `<script src="${scope.href}runtime/dash.js"></script>` : "");
+        + ((meta.runtime ?? []).includes("dash")
+          ? `<script src="${scope.href}runtime/d3.min.js"></script><script src="${scope.href}runtime/dash.js"></script>` : "");
       const text = new TextDecoder().decode(body);
       // after <head>, else after <html>, else after the doctype (a doctype must stay first)
       const anchor = /<head(\s[^>]*)?>/i.exec(text) ?? /<html(\s[^>]*)?>/i.exec(text) ?? /<!doctype[^>]*>/i.exec(text);
