@@ -1,0 +1,114 @@
+"""The dashboard command end to end, against a bare repository on disk standing in for GitHub."""
+
+import json
+import os
+import pathlib
+import subprocess
+import sys
+
+import pytest
+
+
+def run_dashboard(env, *args, expect_error=False):
+    """Run the dashboard command and return its JSON output (or text, for guide)."""
+    done = subprocess.run([sys.executable, "-m", "dashboard_hub.cli", *args], env=env, capture_output=True, text=True)
+    assert done.returncode == (1 if expect_error else 0), done.stdout + done.stderr
+    return json.loads(done.stdout) if done.stdout.lstrip().startswith(("{", "[")) else done.stdout
+
+
+@pytest.fixture
+def hub_env(tmp_path):
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "--quiet", "--bare", "-b", "main", str(remote)], check=True)
+    subprocess.run(["git", "-C", str(remote), "config", "uploadpack.allowFilter", "true"], check=True)
+    subprocess.run(["git", "-C", str(remote), "config", "uploadpack.allowAnySHA1InWant", "true"], check=True)
+    env = dict(os.environ, DASHBOARD_CONFIG=str(tmp_path / "config.json"), GIT_AUTHOR_NAME="Test",
+               GIT_AUTHOR_EMAIL="test@example.org", GIT_COMMITTER_NAME="Test", GIT_COMMITTER_EMAIL="test@example.org")
+    started = run_dashboard(env, "init", "--repo", "someone/hub", "--remote", f"file://{remote}",
+                            "--clone", str(tmp_path / "clone"))
+    assert started["started"] is True
+    return env, tmp_path
+
+
+def test_publish_update_organise_and_page_data(hub_env):
+    env, tmp = hub_env
+    page = tmp / "page"
+    (page / "figures").mkdir(parents=True)
+    (page / "index.html").write_text('<!DOCTYPE html><title>Spherical backbones</title>'
+                                     '<script src="app.js"></script><img src="figures/a.png">')
+    (page / "app.js").write_text("console.log(1)")
+    (page / "figures" / "a.png").write_bytes(b"png")
+
+    first = run_dashboard(env, "publish", str(page), "--folder", "Research", "--source-update", "/redo it")
+    assert first["slug"] == "spherical-backbones"
+    assert first["files"] == 3 and first["changed"] is True and first["warnings"] == []
+
+    exists = run_dashboard(env, "publish", str(page), expect_error=True)
+    assert "exists" in exists["error"] and first["version"] in exists["error"]
+
+    same = run_dashboard(env, "publish", str(page), "--slug", "spherical-backbones", "--base-version",
+                         first["version"][:12])
+    assert same["changed"] is False and same["version"] == first["version"]
+
+    (page / "app.js").write_text("console.log(2)")
+    second = run_dashboard(env, "publish", str(page), "--slug", "spherical-backbones", "--base-version",
+                           first["version"])
+    assert second["changed"] is True and second["version"] != first["version"]
+    stale = run_dashboard(env, "publish", str(page), "--slug", "spherical-backbones", "--base-version",
+                          first["version"], expect_error=True)
+    assert "changed since" in stale["error"]
+
+    moved = run_dashboard(env, "organize", "spherical-backbones", "--folder", "Research/Spherical", "--add-tag",
+                          "s2fft", "--pin")
+    assert moved == {"slug": "spherical-backbones", "folder": "Research/Spherical", "title": "Spherical backbones",
+                     "tags": ["s2fft"], "pinned": True, "archived": False}
+
+    run_dashboard(env, "db", "set", "spherical-backbones", "comments", "c-1", "--json", '{"body": "first"}')
+    run_dashboard(env, "db", "set", "spherical-backbones", "comments", "c-2", "--json", '{"body": "second"}')
+    run_dashboard(env, "db", "delete", "spherical-backbones", "comments", "c-2")
+    assert run_dashboard(env, "db", "list", "spherical-backbones", "comments") == [{"id": "c-1",
+                                                                                   "data": {"body": "first"}}]
+
+    got = run_dashboard(env, "get", "spherical-backbones")
+    assert got["version"] == second["version"], "organising and page data do not make a new version"
+    assert sorted(got["files"]) == ["app.js", "figures/a.png", "index.html"]
+    assert got["db"] == {"comments": 1} and got["update"] == "/redo it"
+    assert got["artifact"]["folder"] == "Research/Spherical" and got["artifact"]["source"] == {"update": "/redo it"}
+
+    pulled = run_dashboard(env, "pull", "spherical-backbones", str(tmp / "pulled"))
+    assert pulled["version"] == second["version"]
+    assert sorted(str(p.relative_to(tmp / "pulled")) for p in (tmp / "pulled").rglob("*") if p.is_file()) == [
+        "app.js", "figures/a.png", "index.html"]
+
+    listed = run_dashboard(env, "list", "--folder", "Research", "--query", "spherical s2fft")
+    assert [a["slug"] for a in listed] == ["spherical-backbones"]
+
+    run_dashboard(env, "delete", "spherical-backbones", "--yes")
+    assert run_dashboard(env, "list") == []
+
+
+def test_markdown_document_and_checks(hub_env):
+    env, tmp = hub_env
+    (tmp / "notes.md").write_text("# Transform notes\n\nEuler: $e^{i\\pi}+1=0$.\n\n```python\nx = 1\n```\n\n"
+                                  "![plot](plot.png)\n")
+    (tmp / "plot.png").write_bytes(b"png")
+    document = run_dashboard(env, "publish", str(tmp / "notes.md"))
+    assert document["slug"] == "transform-notes" and document["kind"] == "document"
+    pulled = tmp / "pulled-document"
+    run_dashboard(env, "pull", "transform-notes", str(pulled))
+    page = (pulled / "index.html").read_text()
+    assert 'class="arithmatex"' in page and 'class="highlight"' in page and "<title>Transform notes</title>" in page
+    assert (pulled / "vendor" / "katex" / "katex.min.js").exists() and (pulled / "plot.png").exists()
+
+    broken = tmp / "broken"
+    broken.mkdir()
+    (broken / "index.html").write_text('<script src="missing.js"></script><link rel="stylesheet" '
+                                       'href="https://example.org/a.css"><img src="/logo.png">')
+    checked = run_dashboard(env, "check", str(broken))
+    assert checked["ok"] is False
+    assert checked["errors"] == ["index.html loads missing.js, which is not in the folder"]
+    assert len(checked["warnings"]) == 2
+
+    refused = run_dashboard(env, "publish", str(broken), "--no-vendor", expect_error=True)
+    assert refused["error"].startswith("Not published")
+    assert "Topics: page, private-repo, runtime, tokens" in run_dashboard(env, "guide")

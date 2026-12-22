@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<link rel="stylesheet" href="vendor/katex/katex.min.css">
+<script defer src="vendor/katex/katex.min.js"></script>
+<script defer src="vendor/katex/auto-render.min.js"></script>
+<style>
+:root {
+  color-scheme: light;
+  --bg: var(--hub-bg, #faf9f6); --fg: var(--hub-fg, #1f1e1b); --muted: var(--hub-muted, #6b675f);
+  --border: var(--hub-border, #e3dfd5); --panel: var(--hub-surface-2, #f2f0ea); --accent: var(--hub-accent, #2c5d8f);
+}
+[data-theme=dark] {
+  color-scheme: dark;
+  --bg: var(--hub-bg, #1a1917); --fg: var(--hub-fg, #ecebe6); --muted: var(--hub-muted, #a19d93);
+  --border: var(--hub-border, #3a3833); --panel: var(--hub-surface-2, #2e2c28); --accent: var(--hub-accent, #7fb0e0);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --bg: #1a1917; --fg: #ecebe6; --muted: #a19d93; --border: #3a3833; --panel: #2e2c28; --accent: #7fb0e0;
+  }
+}
+html { background: var(--bg); color: var(--fg); -webkit-text-size-adjust: 100%; }
+body { margin: 0; font: 1.075rem/1.65 var(--hub-font-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif); }
+main { max-width: 44rem; margin: 0 auto; padding: 2.5rem 1.25rem 5rem; }
+h1, h2, h3, h4 { font-family: var(--hub-font-sans, system-ui, sans-serif); line-height: 1.25; margin: 2.2em 0 .6em; }
+h1 { font-size: 1.9rem; margin-top: 0; }
+h2 { font-size: 1.4rem; padding-bottom: .25em; border-bottom: 1px solid var(--border); }
+h3 { font-size: 1.15rem; }
+a { color: var(--accent); }
+img, video, svg { max-width: 100%; height: auto; }
+blockquote { margin: 1.2em 0; padding: .1em 1em; border-left: 3px solid var(--border); color: var(--muted); }
+hr { border: 0; border-top: 1px solid var(--border); margin: 2.5em 0; }
+table { border-collapse: collapse; display: block; overflow-x: auto; font: .95rem/1.45 var(--hub-font-sans, system-ui, sans-serif); margin: 1.2em 0; }
+th, td { border: 1px solid var(--border); padding: .4em .7em; text-align: left; vertical-align: top; }
+th { background: var(--panel); }
+code { font: .88em/1.5 var(--hub-font-mono, ui-monospace, Menlo, Consolas, monospace); background: var(--panel); padding: .1em .3em; border-radius: 4px; }
+pre { overflow-x: auto; padding: .9em 1em; border-radius: 8px; background: var(--panel); border: 1px solid var(--border); }
+pre code { background: none; padding: 0; }
+.highlight { background: none; }
+.highlight pre { background: var(--panel); }
+.arithmatex { overflow-x: auto; overflow-y: hidden; }
+div.arithmatex { margin: 1em 0; }
+.task-list-item { list-style: none; }
+.footnote { font-size: .9em; color: var(--muted); }
+</style>
+<style>{{pygments_light}}</style>
+<style>{{pygments_dark}}</style>
+<style>@media (prefers-color-scheme: dark) { {{pygments_auto}} }</style>
+</head>
+<body>
+<main>
+{{body}}
+</main>
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  renderMathInElement(document.body, {
+    delimiters: [{left: "\\[", right: "\\]", display: true}, {left: "\\(", right: "\\)", display: false}],
+    throwOnError: false,
+  });
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'">
+<meta name="theme-color" content="#faf9f6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1a1917" media="(prefers-color-scheme: dark)">
+<title>Dashboard</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="runtime/tokens.css">
+<link rel="stylesheet" href="app.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header class="bar top">
+  <button class="icon" id="menu" type="button" aria-label="Folders">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+  </button>
+  <a class="brand" href="#/">Dashboard</a>
+  <input id="search" type="search" placeholder="Search" autocomplete="off" aria-label="Search">
+  <span id="status" class="status" role="status"></span>
+  <a class="icon" href="#/settings" aria-label="Settings">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+  </a>
+</header>
+
+<div class="layout">
+  <nav id="sidebar" aria-label="Folders and tags"></nav>
+  <main id="gallery"></main>
+</div>
+
+<section id="viewer" hidden>
+  <div class="bar">
+    <a class="icon" href="#/" aria-label="Back to the gallery">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </a>
+    <strong id="viewer-title"></strong>
+    <select id="versions" aria-label="Version"><option value="">Latest</option></select>
+    <button id="keep" type="button">Keep offline</button>
+    <button class="icon" id="fullscreen" type="button" aria-label="Full screen">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
+  </div>
+  <iframe id="frame" title="Artifact" allow="fullscreen; clipboard-write" allowfullscreen></iframe>
+</section>
+
+<section id="settings" hidden>
+  <form id="settings-form" class="panel">
+    <h1>Settings</h1>
+    <label>Repository<input name="repo" placeholder="OWNER/my-dashboard" required pattern="[^/\s]+/[^/\s]+" autocomplete="off" spellcheck="false"></label>
+    <label>Branch<input name="branch" value="main" required autocomplete="off" spellcheck="false"></label>
+    <label>Token<input name="token" type="password" autocomplete="off" spellcheck="false"></label>
+    <p class="hint">Make a fine-grained token at github.com/settings/personal-access-tokens: Repository access "Only select repositories" with this repository, and the Contents permission set to "Read and write". It stays on this device.</p>
+    <label>Your name<input name="name" autocomplete="name"></label>
+    <label>Theme
+      <select name="theme"><option value="auto">Same as the device</option><option value="light">Light</option><option value="dark">Dark</option></select>
+    </label>
+    <div class="row"><button type="submit" class="primary">Save and sync</button><a href="#/">Back</a></div>
+    <p id="settings-result" role="status"></p>
+  </form>
+  <div class="panel">
+    <h2>This device</h2>
+    <p id="storage-usage"></p>
+    <div class="row">
+      <button id="clear-files" type="button">Remove downloaded files</button>
+      <button id="forget" type="button" class="danger">Forget the token and all files</button>
+    </div>
+  </div>
+</section>
+
+<dialog id="actions" class="sheet">
+  <h2></h2>
+  <button type="button" data-action="open">Open</button>
+  <button type="button" data-action="edit">Rename, move or tag</button>
+  <button type="button" data-action="pin">Pin</button>
+  <button type="button" data-action="keep">Keep offline</button>
+  <button type="button" data-action="copy-slug">Copy its slug</button>
+  <button type="button" data-action="copy-update">Copy its update command</button>
+  <button type="button" data-action="archive">Archive</button>
+  <form method="dialog"><button value="close">Close</button></form>
+</dialog>
+
+<dialog id="edit" class="sheet">
+  <form id="edit-form" method="dialog">
+    <h2>Rename, move or tag</h2>
+    <label>Title<input name="title" required></label>
+    <label>Folder<input name="folder" list="folders" placeholder="Research/Spherical" autocomplete="off"></label>
+    <datalist id="folders"></datalist>
+    <label>Tags, separated by commas<input name="tags" autocomplete="off"></label>
+    <label>Description<textarea name="description" rows="3"></textarea></label>
+    <div class="row"><button value="save" class="primary">Save</button><button value="cancel">Cancel</button></div>
+  </form>
+</dialog>
+
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

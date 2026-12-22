@@ -1,0 +1,28 @@
+/* Theme tokens of the hub (dashboard guide tokens). The app loads them, and gives them to every page. */
+:root {
+  --hub-bg: #faf9f6; --hub-surface: #ffffff; --hub-surface-2: #f2f0ea; --hub-fg: #1f1e1b; --hub-muted: #6b675f;
+  --hub-border: #e3dfd5; --hub-accent: #2c5d8f; --hub-accent-fg: #ffffff;
+  --hub-ok: #2e7d4f; --hub-warn: #a86a00; --hub-danger: #b3261e;
+  --hub-chart-1: #0072b2; --hub-chart-2: #e69f00; --hub-chart-3: #009e73; --hub-chart-4: #cc79a7;
+  --hub-chart-5: #56b4e9; --hub-chart-6: #d55e00; --hub-chart-7: #f0e442; --hub-chart-8: #6b675f;
+  --hub-font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --hub-font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Noto Serif", Georgia, serif;
+  --hub-font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --hub-radius: 10px;
+}
+[data-theme=dark] {
+  --hub-bg: #1a1917; --hub-surface: #242320; --hub-surface-2: #2e2c28; --hub-fg: #ecebe6; --hub-muted: #a19d93;
+  --hub-border: #3a3833; --hub-accent: #7fb0e0; --hub-accent-fg: #10161c;
+  --hub-ok: #6cc28f; --hub-warn: #e0a84a; --hub-danger: #f08a80;
+  --hub-chart-1: #4ea3e0; --hub-chart-2: #f0b03a; --hub-chart-3: #2fc49a; --hub-chart-4: #e08fc0;
+  --hub-chart-5: #8fd0f5; --hub-chart-6: #f07a3a; --hub-chart-7: #f5ea70; --hub-chart-8: #a19d93;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --hub-bg: #1a1917; --hub-surface: #242320; --hub-surface-2: #2e2c28; --hub-fg: #ecebe6; --hub-muted: #a19d93;
+    --hub-border: #3a3833; --hub-accent: #7fb0e0; --hub-accent-fg: #10161c;
+    --hub-ok: #6cc28f; --hub-warn: #e0a84a; --hub-danger: #f08a80;
+    --hub-chart-1: #4ea3e0; --hub-chart-2: #f0b03a; --hub-chart-3: #2fc49a; --hub-chart-4: #e08fc0;
+    --hub-chart-5: #8fd0f5; --hub-chart-6: #f07a3a; --hub-chart-7: #f5ea70; --hub-chart-8: #a19d93;
+  }
+}

@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hub runtime demo</title>
+<style>
+body { margin: 0; background: var(--hub-bg, #faf9f6); color: var(--hub-fg, #1f1e1b); font: 16px/1.5 var(--hub-font-sans, system-ui, sans-serif); }
+main { max-width: 40rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
+.muted { color: var(--hub-muted, #6b675f); }
+.tabs { display: flex; gap: .5rem; margin: 1.5rem 0 1rem; }
+button { min-height: 44px; padding: 0 1rem; border-radius: 8px; border: 1px solid var(--hub-border, #e3dfd5);
+         background: var(--hub-surface, #fff); color: inherit; font: inherit; cursor: pointer; }
+button.on, button.primary { background: var(--hub-accent, #2c5d8f); color: var(--hub-accent-fg, #fff); border-color: transparent; }
+form { display: flex; gap: .5rem; }
+input { flex: 1; min-height: 44px; padding: 0 .75rem; border-radius: 8px; border: 1px solid var(--hub-border, #e3dfd5);
+        background: var(--hub-surface, #fff); color: inherit; font: inherit; }
+ul { list-style: none; padding: 0; margin: 1rem 0; display: grid; gap: .5rem; }
+li { display: flex; align-items: center; gap: .75rem; padding: .5rem .75rem; border-radius: 10px;
+     background: var(--hub-surface, #fff); border: 1px solid var(--hub-border, #e3dfd5); }
+li span { flex: 1; }
+li.done span { text-decoration: line-through; color: var(--hub-muted, #6b675f); }
+.swatches { display: grid; grid-template-columns: repeat(4, 1fr); gap: .5rem; }
+.swatches div { height: 3rem; border-radius: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Hub runtime demo</h1>
+  <p class="muted" id="who">Outside the hub app: the list below is read-only.</p>
+  <div class="tabs"><button type="button" data-tab="notes">Notes</button><button type="button" data-tab="colours">Colours</button></div>
+
+  <section id="notes">
+    <form id="add"><input name="text" placeholder="A note, kept in the hub" autocomplete="off" required><button class="primary">Add</button></form>
+    <p class="muted" id="sync">Waiting for the hub…</p>
+    <ul id="list"></ul>
+  </section>
+
+  <section id="colours" hidden>
+    <p class="muted">The chart tokens, in order. They change with the theme.</p>
+    <div class="swatches">
+      <div style="background: var(--hub-chart-1)"></div><div style="background: var(--hub-chart-2)"></div>
+      <div style="background: var(--hub-chart-3)"></div><div style="background: var(--hub-chart-4)"></div>
+      <div style="background: var(--hub-chart-5)"></div><div style="background: var(--hub-chart-6)"></div>
+      <div style="background: var(--hub-chart-7)"></div><div style="background: var(--hub-chart-8)"></div>
+    </div>
+  </section>
+</main>
+<script>
+const list = document.querySelector("#list");
+const sync = document.querySelector("#sync");
+let notes = null;
+
+function showTab(tab) {
+  for (const button of document.querySelectorAll("[data-tab]")) button.classList.toggle("on", button.dataset.tab === tab);
+  document.querySelector("#notes").hidden = tab !== "notes";
+  document.querySelector("#colours").hidden = tab !== "colours";
+}
+
+function render(docs) {
+  list.innerHTML = "";
+  for (const doc of docs.sort((a, b) => a.data().created.localeCompare(b.data().created))) {
+    const note = doc.data();
+    const item = document.createElement("li");
+    item.className = note.done ? "done" : "";
+    item.innerHTML = '<input type="checkbox" aria-label="Done"><span></span><button type="button">Delete</button>';
+    item.querySelector("span").textContent = note.text;
+    item.querySelector("input").checked = Boolean(note.done);
+    item.querySelector("input").addEventListener("change", (event) => notes.doc(doc.id).update({done: event.target.checked}));
+    item.querySelector("button").addEventListener("click", () => notes.doc(doc.id).delete());
+    list.append(item);
+  }
+}
+
+if (window.hub) {
+  hub.use("user").then(async (user) => {
+    document.querySelector("#who").textContent = `Signed in as ${await user.name()}. Notes are saved in the hub and follow you across devices.`;
+  });
+  hub.use("params").then((params) => {
+    showTab(params.get().tab ?? "notes");
+    for (const button of document.querySelectorAll("[data-tab]")) {
+      button.addEventListener("click", () => { showTab(button.dataset.tab); params.set({tab: button.dataset.tab}); });
+    }
+  });
+  hub.use("db").then((db) => {
+    notes = db.collection("notes");
+    notes.onSnapshot((snap) => {
+      sync.textContent = snap.metadata.fromCache ? "Showing the copy kept on this device." : `${snap.size} notes, in sync with the hub.`;
+      render(snap.docs);
+    }, (error) => { sync.textContent = `The notes cannot be read (${error.code}).`; });
+  });
+  document.querySelector("#add").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const text = event.target.text.value.trim();
+    if (text && notes) notes.add({text, done: false, created: new Date().toISOString()});
+    event.target.reset();
+  });
+} else {
+  showTab("notes");
+  sync.textContent = "Open this page in the hub app to add notes.";
+  document.querySelector("#add").hidden = true;
+  for (const button of document.querySelectorAll("[data-tab]")) button.addEventListener("click", () => showTab(button.dataset.tab));
+}
+</script>
+</body>
+</html>
