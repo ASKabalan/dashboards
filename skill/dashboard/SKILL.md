@@ -45,12 +45,14 @@ Run `dashboard list`.
 
 ## 2. Update an artifact: `/dashboard SLUG [what to change]`
 
-1. `dashboard get SLUG`. Note `version` and `update`.
+1. `dashboard get SLUG`. Note `version`, `update`, and the artifact's `title`.
 2. If `artifact.source.update` exists, the artifact is rebuilt by that command: run it, with the change the user asked for. Stop here.
 3. Otherwise copy its files: `dashboard pull SLUG ~/.cache/skills/dashboard/SLUG` (the folder must be new or empty).
 4. Make the change in that folder.
+   - An artifact published from one Markdown file or one media file keeps that file beside `index.html` (e.g. `note.md`, `figure.png`). Change or replace that file, and leave `index.html` as it is: step 6 builds it again.
 5. `dashboard check ~/.cache/skills/dashboard/SLUG`, and fix every error.
-6. `dashboard publish ~/.cache/skills/dashboard/SLUG --slug SLUG --base-version VERSION`, with the VERSION of step 1.
+6. `dashboard publish ~/.cache/skills/dashboard/SLUG --slug SLUG --base-version VERSION`, with the VERSION of step 1. The new version keeps the folder, tags and description of the artifact.
+   - For an artifact published from one Markdown or media file, publish that file, with the title of step 1: `dashboard publish ~/.cache/skills/dashboard/SLUG/note.md --slug SLUG --base-version VERSION --title "TITLE"`. Without `--title`, the title becomes the first heading of the Markdown file or the name of the media file.
 7. If the error says the artifact changed since VERSION, someone published in between: start again from step 1, and redo the change on the new files.
 
 Never publish over an artifact without `--base-version`, and never use a version you did not read in step 1.
