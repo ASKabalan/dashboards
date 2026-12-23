@@ -91,7 +91,7 @@ svg { width: 22px; height: 22px; fill: currentColor; }
 .pen-button[aria-pressed="true"] { background: var(--hub-accent); border-color: var(--hub-accent); color: var(--hub-accent-fg); }
 .entry img.ink { display: block; max-width: 100%; max-height: 240px; margin-top: 4px; border: 1px solid var(--hub-border); border-radius: 8px; background: #fff; }
 /* the pen card, over the whole screen: its bar, then the paper (lines or squares with a margin, or blank) */
-#ink { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: var(--hub-bg); color: var(--hub-fg); }
+#ink { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0 0 env(safe-area-inset-bottom); border: 0; background: var(--hub-bg); color: var(--hub-fg); }
 #ink[open] { display: flex; flex-direction: column; }
 #ink::backdrop { background: var(--hub-bg); }
 .ink-bar { display: grid; gap: 6px; padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top));
@@ -100,18 +100,9 @@ svg { width: 22px; height: 22px; fill: currentColor; }
 .ink-bar .comment-target { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ink-tools { display: flex; align-items: center; gap: 4px 6px; flex-wrap: wrap; }
 .ink-tools .icon[aria-pressed="true"] { background: var(--hub-surface-2); color: var(--hub-accent); }
-.ink-foot { display: flex; align-items: center; gap: 8px; padding: 6px 12px; padding-bottom: max(6px, env(safe-area-inset-bottom));
-            padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right));
-            border-top: 1px solid var(--hub-border); color: var(--hub-muted); }
-.segmented { display: inline-flex; }
-.segmented button { border-radius: 0; color: var(--hub-fg); }
-.segmented button:first-child { border-radius: 8px 0 0 8px; }
-.segmented button:last-child { border-radius: 0 8px 8px 0; border-left: 0; }
-.segmented button[aria-pressed="true"] { background: var(--hub-accent); border-color: var(--hub-accent); color: var(--hub-accent-fg); }
-.ink-foot [data-action="ink-align"] { color: var(--hub-fg); }
 /* the paper: js-draw's editor, its toolbar over its page. The page is white in both themes, as js-draw's pens have fixed
-   colours; its rules are the light theme's accent at 28% and its margin the light theme's danger colour at 55%, where
-   app.js's alignment expects them (INK_RULES). The page does not move (app.js), so neither do its rules. */
+   colours; its rules are the light theme's accent at 28% and its margin the light theme's danger colour at 55%. The page
+   does not move (app.js), so neither do its rules. */
 .paper { flex: 1; position: relative; min-height: 0; overflow: hidden; overscroll-behavior: none;
          -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
          --ink-rule: #2c5d8f47; --ink-margin: #b3261e8c;
