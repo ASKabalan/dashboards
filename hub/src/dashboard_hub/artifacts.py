@@ -50,7 +50,7 @@ def vendor_external_files(stage):
     Returns warnings for the files that could not be fetched; those pages keep loading them from the network.
     """
     warnings, fetched = [], {}
-    for page in sorted(stage.rglob("*.htm*")):
+    for page in sorted(p for p in stage.rglob("*") if p.suffix.lower() in (".html", ".htm")):
         text = page.read_text(errors="replace")
         urls = []
         for tag in LOADING_TAG.finditer(text):
@@ -120,7 +120,7 @@ def check_artifact_files(stage):
             errors.append(f"{p.relative_to(stage)} is {size / 2**20:.0f} MiB; GitHub refuses files above 100 MiB")
         elif size > WARN_BYTES:
             warnings.append(f"{p.relative_to(stage)} is {size / 2**20:.0f} MiB; GitHub warns above 50 MiB")
-    for page in stage.rglob("*.htm*"):
+    for page in (p for p in stage.rglob("*") if p.suffix.lower() in (".html", ".htm")):
         text = page.read_text(errors="replace")
         for tag in LOADING_TAG.finditer(text):
             rel = LINK_REL.search(tag.group(0))
