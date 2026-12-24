@@ -121,11 +121,33 @@
     <div class="row"><button type="submit" class="primary">Save and sync</button><a href="#/">Back</a></div>
     <p id="settings-result" role="status"></p>
   </form>
+  <div class="panel" id="connectors">
+    <h2>Connectors</h2>
+    <p class="hint">MCP servers that pages call with <code>hub.use("mcp")</code>, as pages on claude.ai call its connectors. Their tokens stay on this device.</p>
+    <div id="connector-list"></div>
+    <details>
+      <summary>Hugging Face</summary>
+      <form id="connector-hf">
+        <label>Token<input name="token" type="password" required autocomplete="off" spellcheck="false" placeholder="hf_…"></label>
+        <p class="hint">Make a read token at <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener noreferrer">huggingface.co/settings/tokens</a>.</p>
+        <div class="row"><button type="submit" class="primary">Add Hugging Face</button></div>
+      </form>
+    </details>
+    <details>
+      <summary>Other server, from JSON</summary>
+      <form id="connector-json">
+        <label>JSON<textarea name="json" rows="6" required spellcheck="false" placeholder='{"mcpServers": {"Name": {"url": "https://…/mcp", "headers": {"Authorization": "Bearer …"}}}}'></textarea></label>
+        <p class="hint">The <code>mcpServers</code> list that other apps use. Only servers with an https:// address work: a server started by a command cannot run in a browser.</p>
+        <div class="row"><button type="submit" class="primary">Add</button></div>
+      </form>
+    </details>
+    <p id="connector-result" role="status"></p>
+  </div>
   <div class="panel">
     <h2>This device</h2>
     <p class="hint">What the downloaded files take, and Clear buttons to remove them: <a href="#/storage">Storage</a>.</p>
     <div class="row">
-      <button id="forget" type="button" class="danger">Forget the token and all files</button>
+      <button id="forget" type="button" class="danger">Forget the tokens and all files</button>
     </div>
   </div>
   <div class="panel">

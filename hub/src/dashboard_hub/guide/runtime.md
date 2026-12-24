@@ -61,6 +61,31 @@ params.get();               // {tab: "runs"}
 params.set({tab: "plots"}); // merges, then updates the address
 ```
 
+## Connectors: `hub.use("mcp")`
+
+The app's Settings list MCP servers under Connectors: Hugging Face, or any server with an https:// address. A page calls their tools by the connector's name, and the app sends each call with the connector's token, which the page never sees. The calls have the shapes of claude.ai's `mcp` capability, so a page made for claude.ai needs `claude.use("mcp")` changed to `hub.use("mcp")` and nothing else.
+
+```js
+const mcp = await hub.use("mcp");
+const WEEK = 7 * 24 * 3600 * 1000;
+const result = await mcp.callTool("Hugging Face", "hf_fs",
+  {operations: [{cmd: "cat", args: ["hf://datasets/OWNER/NAME/results.json"]}]},
+  {cache: {staleTime: WEEK, gcTime: WEEK}});
+result.payload;            // structuredContent, else the first text block parsed as JSON, else that text
+result.content;            // the tool's content blocks
+result.cache?.storedAt;    // set when the result came from the device: when it was read from the server
+const {servers} = await mcp.listTools();  // [{server, authStatus, tools: [{name, description, annotations}]}]
+```
+
+- The hub provides `callTool` and `listTools`.
+- A result is kept on the device only when the call passes `cache`. It is served while it is younger than `staleTime`, kept for `gcTime` (5 minutes by default, a week at most), and read again from the server with `refresh: true`. Kept results let the page work offline.
+- A failed call rejects with `error.code`:
+  - `server_not_connected`: no connector of that name in Settings;
+  - `needs_reauth`: the server refused the token;
+  - `server_unavailable`: the device is offline or the server cannot be reached, with `retryable: true`;
+  - `tool_error`: the tool reported a failure, and `error.result` is its result;
+  - `upstream_error`: any other failure.
+
 ## Theme and artifact
 
 ```js

@@ -2,6 +2,7 @@
 // API, the outbox for writes made offline, and the bridge that artifact pages talk to (runtime/hub.js).
 import {clear, entries, read, remove, write} from "./lib/store.js";
 import {BLOB_CACHE, BLOB_KEY, GitHubError, base64, blob, decodeBase64, encodePath, github} from "./lib/github.js";
+import {callConnectorTool, listConnectorTools} from "./lib/mcp.js";
 
 const ICONS = {
   more: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
@@ -25,6 +26,7 @@ const relative = new Intl.RelativeTimeFormat(undefined, {numeric: "auto"});
 
 const app = {
   settings: null,          // {repo, branch, token, login, name}
+  connectors: [],          // the MCP servers that pages call through hub.use("mcp"): [{name, url, headers}] (lib/mcp.js)
   theme: null,             // "light" or "dark" once chosen with the button at the top right; null follows the device
   tree: null,              // {etag, commit, fetchedAt, entries: [{path, type, sha, size}]}
   hub: {title: "Dashboard", folders: []},
@@ -796,6 +798,13 @@ async function answerPage(message) {
     }
     return null;
   }
+  if (message.op === "mcp-call") {
+    if (typeof message.server !== "string" || typeof message.tool !== "string") {
+      throw Object.assign(new Error("callTool takes the connector's name and the tool's name."), {code: "bad_request"});
+    }
+    return callConnectorTool(viewing.slug, message.server, message.tool, message.input, message.cache);
+  }
+  if (message.op === "mcp-list") return listConnectorTools(message.server);
   if (!ID.test(message.collection ?? "") || (message.doc !== undefined && !ID.test(message.doc))) {
     throw Object.assign(new Error("Collection and document ids are letters, digits, '.', '_' and '-', at most 128."), {code: "invalid_argument"});
   }
@@ -828,7 +837,8 @@ window.addEventListener("message", async (event) => {
   try {
     answer = {ok: true, result: await answerPage(event.data)};
   } catch (error) {
-    answer = {ok: false, error: {code: error.code ?? "unavailable", message: error.message}};
+    answer = {ok: false, error: {code: error.code ?? "unavailable", message: error.message, server: error.server,
+                                 retryable: error.retryable, result: error.result}};
   }
   event.source.postMessage({hub: 1, re: event.data.id, ...answer}, location.origin);
 });
@@ -1175,6 +1185,17 @@ function renderSettings() {
   form.token.placeholder = app.settings?.token ? "Saved on this device; type a new one to replace it" : "github_pat_…";
   form.token.required = !app.settings?.token;
   form.name.value = app.settings?.name ?? "";
+  document.querySelector("#connector-list").innerHTML = app.connectors.map((connector) =>
+    `<div class="connector-row"><span><strong>${escapeHtml(connector.name)}</strong> ${escapeHtml(new URL(connector.url).host)}</span>`
+    + `<button type="button" data-connector="${escapeHtml(connector.name)}">Remove</button></div>`).join("")
+    || '<p class="hint">None yet.</p>';
+}
+
+// The connectors, kept on the device. The app then starts again, as the security policy that lets it reach their
+// addresses is written when the service worker serves the app (sw.js).
+async function saveConnectors(connectors) {
+  await write("settings", "connectors", connectors);
+  location.reload();
 }
 
 async function saveSettings(form) {
@@ -1499,6 +1520,47 @@ document.querySelector("#settings-form").addEventListener("submit", (event) => {
   saveSettings(event.target);
 });
 
+document.querySelector("#connector-hf").addEventListener("submit", (event) => {
+  event.preventDefault();
+  saveConnectors([...app.connectors.filter((connector) => connector.name !== "Hugging Face"),
+                  {name: "Hugging Face", url: "https://huggingface.co/mcp", headers: {Authorization: `Bearer ${event.target.token.value.trim()}`}}]);
+});
+
+// Servers listed in the JSON of other apps: {"mcpServers": {name: {url, headers}}}, VS Code's {"servers": {...}}, or
+// the list alone. A browser reaches a server by its address only: a server started by a command cannot run here.
+document.querySelector("#connector-json").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const result = document.querySelector("#connector-result");
+  let listed;
+  try {
+    const parsed = JSON.parse(event.target.json.value);
+    listed = parsed?.mcpServers ?? parsed?.servers ?? parsed;
+  } catch (error) {
+    result.textContent = `This is not JSON: ${error.message}`;
+    return;
+  }
+  const added = Object.entries(listed && typeof listed === "object" ? listed : {}).map(([name, server]) => ({
+    name: name.trim(), url: String(server?.url ?? server?.serverUrl ?? ""),
+    headers: Object.fromEntries(Object.entries(server?.headers ?? {}).map(([header, value]) => [header, String(value)])),
+  }));
+  const refused = added.filter((server) => !server.name || !URL.canParse(server.url) || new URL(server.url).protocol !== "https:");
+  if (!added.length) {
+    result.textContent = "The JSON lists no server.";
+    return;
+  }
+  if (refused.length) {
+    result.textContent = `Nothing was added: ${refused.map((server) => server.name || "a server without a name").join(", ")} `
+      + `${refused.length > 1 ? "have" : "has"} no https:// address. A server started by a command cannot run in a browser.`;
+    return;
+  }
+  saveConnectors([...app.connectors.filter((connector) => !added.some((server) => server.name === connector.name)), ...added]);
+});
+
+document.querySelector("#connector-list").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-connector]");
+  if (button) saveConnectors(app.connectors.filter((connector) => connector.name !== button.dataset.connector));
+});
+
 document.querySelector("#folder-form").addEventListener("submit", (event) => {
   if (event.submitter?.value !== "save") return;
   const form = event.target;
@@ -1573,14 +1635,15 @@ document.querySelector("#separator-form").addEventListener("submit", (event) => 
 
 document.querySelector("#forget").addEventListener("click", async () => {
   await remove("settings", "settings");
+  await remove("settings", "connectors");
   for (const store of ["state", "meta", "manifests", "docs", "outbox", "kept"]) await clear(store);
   await caches.delete(BLOB_CACHE);
-  Object.assign(app, {settings: null, tree: null, error: null, syncedAt: null});
+  Object.assign(app, {settings: null, connectors: [], tree: null, error: null, syncedAt: null});
   app.metas.clear();
   app.kept.clear();
   renderSettings();
   renderStatus();
-  showToast("The token and every downloaded file were removed from this device.");
+  showToast("The tokens and every downloaded file were removed from this device.");
 });
 
 // A comment or a reply: its typed text, its drawing from the pen card, or both. The comment box is emptied before the
@@ -1951,6 +2014,9 @@ function route() {
 }
 
 app.settings = (await read("settings", "settings")) ?? null;
+app.connectors = (await read("settings", "connectors")) ?? [];
+// connector results past their lifetime (lib/mcp.js)
+for (const [key, stored] of await entries("state", "call:")) if (stored.until < Date.now()) await remove("state", key);
 app.theme = (await read("settings", "theme")) ?? null;
 Object.assign(app.ink, (await read("settings", "ink")) ?? {});
 // without its ETag: the first sync after the app starts reads the whole tree, and repairs a gallery that an

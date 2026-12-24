@@ -7,7 +7,7 @@ import {blob, encodePath, github} from "./lib/github.js";
 
 const BUILD = "__BUILD__"; // replaced by the commit id when the site is deployed
 const SHELL_CACHE = `hub-shell-${BUILD}`;
-const SHELL_FILES = ["./", "index.html", "app.css", "app.js", "lib/store.js", "lib/github.js", "lib/js-draw.js", "manifest.webmanifest",
+const SHELL_FILES = ["./", "index.html", "app.css", "app.js", "lib/store.js", "lib/github.js", "lib/mcp.js", "lib/js-draw.js", "manifest.webmanifest",
                      "runtime/hub.js", "runtime/tokens.css", "runtime/dash.js", "runtime/d3.min.js",
                      "icons/icon.svg", "icons/icon-192.png",
                      "icons/icon-512.png", "icons/icon-maskable-512.png"];
@@ -45,8 +45,20 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname) || event.request.method !== "GET") return;
   const local = url.pathname.slice(scope.pathname.length);
   if (local.startsWith("view/")) event.respondWith(serveArtifactFile(event.request, local, scope));
+  else if (event.request.mode === "navigate" && (local === "" || local === "index.html")) event.respondWith(serveApp(event.request));
   else event.respondWith(caches.match(event.request, {ignoreSearch: true}).then((hit) => hit ?? fetch(event.request)));
 });
+
+// The app's page. Its security policy lets it reach GitHub and, once served from here, the addresses of the
+// connectors set in Settings (lib/mcp.js), and no other site.
+async function serveApp(request) {
+  const page = (await caches.match(request, {ignoreSearch: true})) ?? (await fetch(request));
+  const connectors = (await read("settings", "connectors").catch(() => null)) ?? [];
+  const origins = connectors.filter((connector) => URL.canParse(connector.url) && new URL(connector.url).protocol === "https:")
+    .map((connector) => ` ${new URL(connector.url).origin}`).join("");
+  const text = (await page.text()).replace("connect-src 'self' https://api.github.com", `connect-src 'self' https://api.github.com${origins}`);
+  return new Response(text, {status: page.status, headers: {"Content-Type": "text/html; charset=utf-8"}});
+}
 
 async function serveArtifactFile(request, local, scope) {
   const [, slug, tree, ...rest] = local.split("/");

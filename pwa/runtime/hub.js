@@ -53,7 +53,7 @@
       calls.delete(message.re);
       if (message.ok) call?.resolve(message.result);
       else call?.reject(Object.assign(new Error(message.error?.message ?? "The hub refused the request"),
-                                      {code: message.error?.code ?? "unknown"}));
+                                      {...message.error, code: message.error?.code ?? "unknown"}));
     } else if (message.event === "snapshot") {
       for (const listener of listeners.get(message.collection) ?? []) listener.next(snapshot(message.docs, message.fromCache));
     } else if (message.event === "error") {
@@ -116,6 +116,13 @@
     },
   };
 
+  // the MCP servers set in the app's Settings, under Connectors: the app calls them with their tokens (lib/mcp.js),
+  // which the page never sees. callTool and listTools have the shapes of claude.ai's mcp capability.
+  const connectors = Object.freeze({
+    callTool: (server, tool, input, options) => send("mcp-call", {server, tool, input, cache: options?.cache}),
+    listTools: (server) => send("mcp-list", {server}),
+  });
+
   window.hub = {
     artifact: {slug: boot.slug, title: boot.title, tree: boot.tree},
     get theme() { return theme; },
@@ -125,6 +132,7 @@
     },
     async use(name) {
       if (name === "db") return database;
+      if (name === "mcp") return connectors;
       // files written after publishing, under the artifact's assets/ folder (e.g. a job's traces)
       if (name === "assets") return {delete: (path) => send("delete-asset", {path})};
       const welcome = await hello;
