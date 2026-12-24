@@ -171,7 +171,16 @@
   <button type="button" data-action="copy-slug">Copy its slug</button>
   <button type="button" data-action="copy-update">Copy its update command</button>
   <button type="button" data-action="archive">Archive</button>
+  <button type="button" data-action="delete" class="danger"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Delete</button>
   <form method="dialog"><button value="close">Close</button></form>
+</dialog>
+
+<dialog id="artifact-delete" class="sheet">
+  <form id="artifact-delete-form" method="dialog">
+    <h2></h2>
+    <p id="artifact-delete-note" class="warning">Its files, page data and comments are removed from the hub.</p>
+    <div class="row"><button value="delete" class="danger"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Delete</button><button value="cancel">Cancel</button></div>
+  </form>
 </dialog>
 
 <dialog id="version-sheet" class="sheet">

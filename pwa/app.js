@@ -1298,6 +1298,10 @@ document.addEventListener("click", async (event) => {
   else if (action === "edit") openEditor(slug);
   else if (action === "pin") organise(slug, {pinned: !meta.pinned});
   else if (action === "archive") organise(slug, {archived: !meta.archived});
+  else if (action === "delete") {
+    document.querySelector("#artifact-delete h2").textContent = `Delete ${meta.title}?`;
+    document.querySelector("#artifact-delete").showModal();
+  }
   else if (action === "keep" && app.kept.has(slug)) clearOffline([slug]);
   else if (action === "keep") keepOffline(slug, true).catch((error) => showToast(`Download stopped: ${error.message}`));
   else if (action === "copy-slug") navigator.clipboard.writeText(slug).then(() => showToast("Slug copied."));
@@ -1497,6 +1501,48 @@ document.querySelector("#folder-form").addEventListener("submit", (event) => {
 
 document.querySelector("#folder-delete-form").addEventListener("submit", (event) => {
   if (event.submitter?.value === "delete") relocateFolder(app.menuFolder, parentFolder(app.menuFolder));
+});
+
+// Delete, in a dashboard's menu: one commit that takes the dashboard's folder out of the repository, with its files,
+// page data and comments. A tree made without base_tree holds only the entries given (docs.github.com/rest/git/trees).
+document.querySelector("#artifact-delete-form").addEventListener("submit", async (event) => {
+  if (event.submitter?.value !== "delete") return;
+  const slug = app.menuSlug;
+  const title = app.metas.get(slug)?.meta.title ?? slug;
+  if (!navigator.onLine) {
+    showToast("Deleting needs a connection.");
+    return;
+  }
+  try {
+    // the writes still waiting for this dashboard would bring its files back
+    for (const [path] of await entries("outbox", `artifacts/${slug}/`)) await remove("outbox", path);
+    const head = (await (await github(app.settings, `branches/${encodeURIComponent(app.settings.branch)}`)).json()).commit;
+    const root = await (await github(app.settings, `git/trees/${head.commit.tree.sha}`)).json();
+    const folder = root.tree.find((entry) => entry.path === "artifacts");
+    const others = (await (await github(app.settings, `git/trees/${folder.sha}`)).json()).tree
+      .filter((entry) => entry.path !== slug).map(({path, mode, type, sha}) => ({path, mode, type, sha}));
+    // the artifacts folder without this dashboard, or no artifacts folder when it held only this one
+    const artifacts = others.length
+      ? (await (await github(app.settings, "git/trees", {method: "POST", body: {tree: others}})).json()).sha : null;
+    const tree = (await (await github(app.settings, "git/trees", {method: "POST", body: {tree: root.tree
+      .filter((entry) => entry.path !== "artifacts" || artifacts)
+      .map(({path, mode, type, sha}) => ({path, mode, type, sha: path === "artifacts" ? artifacts : sha}))}})).json()).sha;
+    const commit = await (await github(app.settings, "git/commits", {method: "POST",
+      body: {message: `Delete ${slug}`, tree, parents: [head.sha]}})).json();
+    // without force, GitHub refuses the update when something was published in the meantime, instead of dropping it
+    await github(app.settings, `git/refs/heads/${encodePath(app.settings.branch)}`, {method: "PATCH", body: {sha: commit.sha, force: false}});
+  } catch (error) {
+    showToast(`Not deleted: ${error.message}`);
+    return;
+  }
+  if (app.kept.has(slug)) await clearOffline([slug]);
+  for (const [key] of await entries("docs", `${slug}/`)) await remove("docs", key);
+  app.metas.delete(slug);
+  await remove("meta", slug);
+  if (app.viewing?.slug === slug) location.hash = "#/";
+  renderGallery();
+  showToast(`Deleted ${title}.`);
+  await refresh();
 });
 
 document.querySelector("#separator-form").addEventListener("submit", (event) => {

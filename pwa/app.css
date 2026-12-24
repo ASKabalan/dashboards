@@ -204,7 +204,7 @@ dialog.sheet { border: 1px solid var(--hub-border); border-radius: 18px; backgro
 dialog.sheet::backdrop { background: rgb(0 0 0 / .32); }
 #actions, #folder-actions, #version-sheet, #entry-actions { display: none; }
 #actions[open], #folder-actions[open], #version-sheet[open], #entry-actions[open] { display: grid; gap: 2px; }
-#actions h2, #edit h2, #folder-actions h2, #folder-edit h2, #folder-delete h2, #squash h2, #version-sheet h2, #entry-actions h2, #entry-delete h2 { margin: 0 0 8px; font-size: 17px; }
+#actions h2, #edit h2, #folder-actions h2, #folder-edit h2, #folder-delete h2, #squash h2, #version-sheet h2, #entry-actions h2, #entry-delete h2, #artifact-delete h2 { margin: 0 0 8px; font-size: 17px; }
 /* a menu's choices are rows, with Close below them */
 #actions button, #folder-actions button, #version-sheet button, #entry-actions button { min-height: 46px; padding: 0 12px; border: 0; border-radius: 10px;
                                                                                       background: none; text-align: left; }
@@ -216,9 +216,10 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / .32); }
 #version-list { display: grid; gap: 2px; max-height: 60vh; overflow-y: auto; }
 #version-list .hint { margin: 0; }
 #version-list [aria-current="true"] { color: var(--hub-accent); font-weight: 600; }
-#folder-actions button svg, #folder-delete button svg, #entry-actions button svg, #entry-delete button svg { width: 18px; height: 18px; margin-right: 10px; vertical-align: -3px; }
-#edit-form, #separator-form, #folder-form, #folder-delete-form, #squash-form, #entry-delete-form { display: grid; gap: 12px; }
-#folder-delete-note, #entry-delete-note { margin: 0; }
+#actions button svg, #artifact-delete button svg, #folder-actions button svg, #folder-delete button svg, #entry-actions button svg,
+#entry-delete button svg { width: 18px; height: 18px; margin-right: 10px; vertical-align: -3px; }
+#edit-form, #separator-form, #folder-form, #folder-delete-form, #squash-form, #entry-delete-form, #artifact-delete-form { display: grid; gap: 12px; }
+#folder-delete-note, #entry-delete-note, #artifact-delete-note { margin: 0; }
 .warning { margin: 0; color: var(--hub-danger); font-size: 14px; }
 .path .pen { min-width: 36px; min-height: 36px; color: var(--hub-muted); }
 .path .pen svg { width: 18px; height: 18px; }
