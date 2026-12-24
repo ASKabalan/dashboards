@@ -435,6 +435,12 @@ function folderOrder(container, folderNames, live) {
     .flatMap((name) => [name, ...folderOrder(name, folderNames, live)]);
 }
 
+// every folder in alphabetical order, each followed by the folders inside it, for the folder menus
+function foldersByName(container) {
+  return app.folders.filter((name) => parentFolder(name) === container).sort((a, b) => a.localeCompare(b))
+    .flatMap((name) => [name, ...foldersByName(name)]);
+}
+
 // a line with its name on the left, among folders or among dashboards
 function separatorHtml(item) {
   return `<div class="separator" data-key="s:${escapeHtml(item.id)}" data-action="separator"><span>${escapeHtml(item.separator)}</span></div>`;
@@ -1263,13 +1269,14 @@ async function relocateFolder(from, to) {
 }
 
 // A folder menu with a search bar, in "Rename, move or tag" and in a folder's "Rename or move": the folders that
-// match the search, a line, then No folder (the top level). A search that names no folder offers it as a new one.
+// match the search, in alphabetical order, a line, then No folder (the top level). A search that names no folder
+// offers it as a new one.
 // picker.dataset.exclude: a folder that cannot be chosen, nor any folder inside it.
 function renderFolderPicker(picker) {
   const chosen = picker.querySelector('input[type="hidden"]').value;
   const query = picker.querySelector(".picker-query").value.trim().replace(/^\/+|\/+$/g, "");
   const exclude = picker.dataset.exclude ?? "";
-  const shown = app.folders.filter((name) => name.toLowerCase().includes(query.toLowerCase())
+  const shown = foldersByName("").filter((name) => name.toLowerCase().includes(query.toLowerCase())
     && !(exclude && (name === exclude || name.startsWith(`${exclude}/`))));
   picker.querySelector(".picker-list").innerHTML = (query && !app.folders.includes(query)
     && !(exclude && (query === exclude || query.startsWith(`${exclude}/`)))
