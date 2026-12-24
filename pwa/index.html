@@ -21,7 +21,10 @@
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
   </button>
   <a class="brand" href="#/">Dashboard</a>
-  <input id="search" type="search" placeholder="Search" autocomplete="off" aria-label="Search">
+  <div class="search">
+    <svg class="line" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>
+    <input id="search" type="search" placeholder="Search" autocomplete="off" aria-label="Search">
+  </div>
   <span id="status" class="status" role="status"></span>
   <a class="icon" href="#/settings" aria-label="Settings">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.34 4.79 L10.61 2.10 A10 10 0 0 1 13.39 2.10 L13.66 4.79 A7.4 7.4 0 0 1 15.92 5.72 L18.02 4.01 A10 10 0 0 1 19.99 5.98 L18.28 8.08 A7.4 7.4 0 0 1 19.21 10.34 L21.90 10.61 A10 10 0 0 1 21.90 13.39 L19.21 13.66 A7.4 7.4 0 0 1 18.28 15.92 L19.99 18.02 A10 10 0 0 1 18.02 19.99 L15.92 18.28 A7.4 7.4 0 0 1 13.66 19.21 L13.39 21.90 A10 10 0 0 1 10.61 21.90 L10.34 19.21 A7.4 7.4 0 0 1 8.08 18.28 L5.98 19.99 A10 10 0 0 1 4.01 18.02 L5.72 15.92 A7.4 7.4 0 0 1 4.79 13.66 L2.10 13.39 A10 10 0 0 1 2.10 10.61 L4.79 10.34 A7.4 7.4 0 0 1 5.72 8.08 L4.01 5.98 A10 10 0 0 1 5.98 4.01 L8.08 5.72 A7.4 7.4 0 0 1 10.34 4.79Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/></svg>
@@ -30,9 +33,19 @@
 </header>
 
 <div class="layout">
-  <nav id="sidebar" aria-label="Folders and tags"></nav>
+  <!-- the menu: Home and Pinned; Tags, Archive and Storage; then the folders, filtered by the search above them -->
+  <nav id="sidebar" aria-label="Menu">
+    <div id="nav-views"></div>
+    <div class="nav-search">
+      <svg class="line" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>
+      <input id="folder-filter" type="search" placeholder="Search folders" autocomplete="off" aria-label="Search folders">
+    </div>
+    <div id="nav-folders"></div>
+  </nav>
   <main id="gallery"></main>
 </div>
+<!-- behind the menu on a phone: a tap closes the menu -->
+<div id="scrim"></div>
 
 <section id="viewer" hidden>
   <div class="bar">
@@ -100,7 +113,7 @@
 <section id="settings" hidden>
   <form id="settings-form" class="panel">
     <h1>Settings</h1>
-    <label>Repository<input name="repo" placeholder="OWNER/my-dashboard" required pattern="[^/\s]+/[^/\s]+" autocomplete="off" spellcheck="false"></label>
+    <label>Repository<input name="repo" placeholder="OWNER/my-dashboard" required pattern="[^\/\s]+\/[^\/\s]+" autocomplete="off" spellcheck="false"></label>
     <label>Branch<input name="branch" value="main" required autocomplete="off" spellcheck="false"></label>
     <label>Token<input name="token" type="password" autocomplete="off" spellcheck="false"></label>
     <p class="hint">Make a fine-grained token at <a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener noreferrer">github.com/settings/personal-access-tokens</a>: Repository access "Only select repositories" with this repository, and the Contents permission set to "Read and write". It stays on this device.</p>

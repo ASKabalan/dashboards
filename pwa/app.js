@@ -11,6 +11,13 @@ const ICONS = {
   sun: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
   folder: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2.2h8.4A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></svg>',
   pen: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M13.5 6.5l4 4" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
+  // the menu's line icons
+  home: '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.5L12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z"/></svg>',
+  pinned: '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l-1 5.5 3 3V14H7v-1.5l3-3zM12 14v6"/></svg>',
+  tag: '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12.2V4.5a1 1 0 0 1 1-1h7.7l8.3 8.3a1 1 0 0 1 0 1.4l-7.3 7.3a1 1 0 0 1-1.4 0z"/><circle cx="8" cy="8" r="1.4"/></svg>',
+  archive: '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 5h17v4h-17zM5 9v10h14V9M10 13h4"/></svg>',
+  storage: '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="7.5" ry="2.8"/><path d="M4.5 6v12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8V6M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8"/></svg>',
+  folderLine: '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4.3l2 2.2H19a1.5 1.5 0 0 1 1.5 1.5v8.3A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg>',
 };
 const ID = /^[A-Za-z0-9._-]{1,128}$/;
 const darkQuery = matchMedia("(prefers-color-scheme: dark)");
@@ -356,14 +363,12 @@ async function clearOffline(slugs) {
   refreshUsage();
 }
 
-// the storage line at the bottom of the menu on the left
+// what the files on this device take, shown beside Storage in the menu
 async function refreshUsage() {
   const {usage = 0, quota = 0} = (await navigator.storage?.estimate?.()) ?? {};
   app.usage = {usage, quota};
-  const link = document.querySelector("#storage-link span");
-  if (link) link.textContent = formatBytes(usage);
-  const bar = document.querySelector("#storage-bar i");
-  if (bar) bar.style.width = `${quota ? Math.max(1, 100 * usage / quota) : 0}%`;
+  const count = document.querySelector("#storage-link .nav-count");
+  if (count) count.textContent = formatBytes(usage);
 }
 
 function formatBytes(bytes) {
@@ -382,13 +387,19 @@ function parseRoute() {
   }
   const listing = /^#\/(f|t)\/(.+)$/.exec(hash);
   if (listing) return {view: listing[1] === "f" ? "folder" : "tag", value: decodeURIComponent(listing[2])};
-  return {view: {"#/pinned": "pinned", "#/archived": "archived", "#/settings": "settings", "#/storage": "storage"}[hash] ?? "home"};
+  return {view: {"#/pinned": "pinned", "#/tags": "tags", "#/archived": "archived", "#/settings": "settings", "#/storage": "storage"}[hash] ?? "home"};
 }
 
 function titleCard(meta) {
   const hue = [...(meta.folder ?? "")].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 200);
-  return `<div class="title-card" style="--hue:${hue}"><span class="tc-kind">${escapeHtml(meta.kind ?? "page")}</span>`
+  return `<div class="title-card" style="--hue:${hue}"><span class="tc-kind">${escapeHtml((meta.kind ?? "page").replace(/-/g, " "))}</span>`
     + `<span class="tc-title">${escapeHtml(meta.title)}</span><span class="tc-folder">${escapeHtml(meta.folder)}</span></div>`;
+}
+
+// a dashboard's picture: its own thumbnail for the theme, else a title card
+function pictureHtml(m, theme) {
+  const thumb = m.thumbnail && (theme === "dark" && m.thumbnail.dark ? m.thumbnail.dark : m.thumbnail.light ?? m.thumbnail.dark);
+  return thumb ? `<img loading="lazy" alt="" draggable="false" src="view/${m.slug}/${app.metas.get(m.slug).tree}/${encodePath(thumb)}">` : titleCard(m);
 }
 
 function whenText(iso) {
@@ -429,16 +440,14 @@ function separatorHtml(item) {
   return `<div class="separator" data-key="s:${escapeHtml(item.id)}" data-action="separator"><span>${escapeHtml(item.separator)}</span></div>`;
 }
 
-function cardHtml(m, theme) {
-  const record = app.metas.get(m.slug);
-  const thumb = m.thumbnail && (theme === "dark" && m.thumbnail.dark ? m.thumbnail.dark : m.thumbnail.light ?? m.thumbnail.dark);
-  const picture = thumb ? `<img loading="lazy" alt="" draggable="false" src="view/${m.slug}/${record.tree}/${encodePath(thumb)}">` : titleCard(m);
+// A dashboard's card. showFolder: in lists that mix folders (Pinned, a tag, Archive, search), the card names its folder.
+function cardHtml(m, theme, showFolder) {
   return `<article class="card" data-key="d:${m.slug}" data-slug="${m.slug}">
-      <a class="thumb" href="#/a/${m.slug}" draggable="false">${picture}</a>
+      <a class="thumb" href="#/a/${m.slug}" draggable="false">${pictureHtml(m, theme)}</a>
       <div class="card-body">
         <a class="card-title" href="#/a/${m.slug}" draggable="false">${escapeHtml(m.title)}</a>
-        <div class="card-meta"><span class="kind">${escapeHtml(m.kind ?? "page")}</span>
-          ${m.folder ? `<span>${escapeHtml(m.folder)}</span>` : ""}<span>${escapeHtml(whenText(m.updated))}</span>
+        <div class="card-meta"><span class="kind">${escapeHtml((m.kind ?? "page").replace(/-/g, " "))}</span>
+          ${showFolder && m.folder ? `<span>${escapeHtml(m.folder)}</span>` : ""}<span>${escapeHtml(whenText(m.updated))}</span>
           ${m.pinned ? `<span class="flag" title="Pinned">${ICONS.pin}</span>` : ""}
           ${app.kept.has(m.slug) ? `<span class="flag" title="Kept offline">${ICONS.offline}</span>` : ""}</div>
       </div>
@@ -456,28 +465,16 @@ function renderGallery() {
   const folderNames = new Set([...(app.hub.folders ?? []), ...live.map((m) => m.folder)].filter(Boolean));
   for (const name of [...folderNames]) name.split("/").forEach((_, i, parts) => folderNames.add(parts.slice(0, i + 1).join("/")));
 
-  // the menu on the left, for going places: views, the folder tree, tags, storage
-  const tagCounts = new Map();
-  for (const m of live) for (const tag of m.tags ?? []) tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
-  const tagItems = [...tagCounts].sort().map(([tag, count]) => {
-    const active = route.view === "tag" && route.value === tag ? " active" : "";
-    return `<a class="tag${active}" href="#/t/${encodeURIComponent(tag)}">${escapeHtml(tag)} <span>${count}</span></a>`;
-  }).join("");
-  app.folders = folderOrder("", folderNames, live);
-  const folderItems = app.folders.map((name) => {
-    const count = live.filter((m) => m.folder === name || m.folder?.startsWith(`${name}/`)).length;
-    const active = route.view === "folder" && route.value === name ? " active" : "";
-    return `<a class="nav-item${active}" style="--depth:${name.split("/").length - 1}" href="#/f/${encodeURIComponent(name)}">`
-      + `${escapeHtml(name.split("/").pop())}<span>${count}</span></a>`;
-  }).join("");
+  // the menu on the left, for going places: Home and Pinned, a line, Tags, Archive and Storage, a line, then the folders
   const usage = app.usage ?? {usage: 0, quota: 0};
-  document.querySelector("#sidebar").innerHTML = `<a class="nav-item${route.view === "home" ? " active" : ""}" href="#/">Home<span>${live.length}</span></a>`
-    + `<a class="nav-item${route.view === "pinned" ? " active" : ""}" href="#/pinned">Pinned<span>${live.filter((m) => m.pinned).length}</span></a>`
-    + `<h2>Folders</h2>${folderItems}`
-    + (tagItems ? `<h2>Tags</h2><div class="tags">${tagItems}</div>` : "")
-    + `<a class="nav-item${route.view === "archived" ? " active" : ""}" href="#/archived">Archived<span>${all.length - live.length}</span></a>`
-    + `<a class="nav-item${route.view === "storage" ? " active" : ""}" id="storage-link" href="#/storage">Storage<span>${formatBytes(usage.usage)}</span></a>`
-    + `<div class="usage-bar" id="storage-bar" aria-hidden="true"><i style="width:${usage.quota ? Math.max(1, 100 * usage.usage / usage.quota) : 0}%"></i></div>`;
+  const views = [["home", "#/", ICONS.home, "Home", live.length], ["pinned", "#/pinned", ICONS.pinned, "Pinned", live.filter((m) => m.pinned).length],
+                 null, ["tags", "#/tags", ICONS.tag, "Tags", ""], ["archived", "#/archived", ICONS.archive, "Archive", all.length - live.length],
+                 ["storage", "#/storage", ICONS.storage, "Storage", formatBytes(usage.usage)], null];
+  document.querySelector("#nav-views").innerHTML = views.map((view) => view === null ? '<hr class="nav-rule">'
+    : `<a class="nav-item${route.view === view[0] || (view[0] === "tags" && route.view === "tag") ? " active" : ""}" href="${view[1]}"`
+      + `${view[0] === "storage" ? ' id="storage-link"' : ""}>${view[2]}<span class="nav-label">${view[3]}</span><span class="nav-count">${view[4]}</span></a>`).join("");
+  app.folders = folderOrder("", folderNames, live);
+  renderFolderNav();
   document.querySelector(".brand").textContent = app.hub.title ?? "Dashboard";
 
   if (route.view === "storage") {
@@ -502,14 +499,24 @@ function renderGallery() {
       + ` aria-label="Rename, move or delete this folder">${ICONS.pen}</button>` : ""}</h1>`;
     const inside = live.filter((m) => m.folder === container || m.folder?.startsWith(`${container}/`));
     const keepFolder = !container || !inside.length ? ""
-      : inside.every((m) => app.kept.has(m.slug)) ? `<button type="button" data-action="clear-folder">Clear this folder's offline copy</button>`
-      : '<button type="button" data-action="keep-folder">Keep this folder offline</button>';
-    const folderItems = content.folders.map((item) => typeof item !== "string" ? separatorHtml(item)
-      : `<a class="folder-tile" data-key="f:${escapeHtml(item)}" data-folder="${escapeHtml(item)}" href="#/f/${encodeURIComponent(item)}" draggable="false">`
-        + `${ICONS.folder}<span class="ft-name">${escapeHtml(item.split("/").pop())}</span>`
-        + `<span class="ft-count">${live.filter((m) => m.folder === item || m.folder?.startsWith(`${item}/`)).length}</span></a>`).join("");
+      : inside.every((m) => app.kept.has(m.slug)) ? `<button type="button" class="head-button" data-action="clear-folder">${ICONS.offline}Clear this folder's offline copy</button>`
+      : `<button type="button" class="head-button" data-action="keep-folder">${ICONS.offline}Keep this folder offline</button>`;
+    // A folder's card shows a cascade of what it holds: its first dashboards in the order of its page, then the newest
+    // of the folders inside it. The first is in front and the next two show behind it, or blank cards when it holds fewer.
+    const folderItems = content.folders.map((item) => {
+      if (typeof item !== "string") return separatorHtml(item);
+      const held = live.filter((m) => m.folder === item || m.folder?.startsWith(`${item}/`));
+      const stack = [...folderContent(item, folderNames, live).dashboards.filter((d) => typeof d === "string"),
+                     ...held.filter((m) => m.folder !== item).sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? "")).map((m) => m.slug)].slice(0, 3);
+      const layers = [3, 2, 1].map((n) => stack[n - 1]
+        ? `<span class="layer l${n}" data-slug="${stack[n - 1]}">${pictureHtml(app.metas.get(stack[n - 1]).meta, theme)}</span>`
+        : `<span class="layer l${n} blank">${n === 1 ? ICONS.folderLine : ""}</span>`).join("");
+      return `<a class="folder-tile" data-key="f:${escapeHtml(item)}" data-folder="${escapeHtml(item)}" href="#/f/${encodeURIComponent(item)}" draggable="false">`
+        + `<span class="stack">${layers}</span><span class="ft-label"><span class="ft-name">${escapeHtml(item.split("/").pop())}</span>`
+        + `<span class="ft-count">${held.length}</span></span></a>`;
+    }).join("");
     const dashboardItems = content.dashboards.map((item) => typeof item !== "string" ? separatorHtml(item)
-      : cardHtml(app.metas.get(item).meta, theme)).join("");
+      : cardHtml(app.metas.get(item).meta, theme, false)).join("");
     gallery.innerHTML = `<div class="gallery-head">${path}${keepFolder}</div>`
       + (content.folders.length ? `<div class="arranged folders" data-block="folders" data-container="${escapeHtml(container)}">${folderItems}</div>`
         + '<button type="button" class="add-separator" data-action="add-separator" data-block="folders">+ Separator</button>' : "")
@@ -519,7 +526,18 @@ function renderGallery() {
     return;
   }
 
-  // Pinned, a tag, Archived and search results: every dashboard that matches, newest first
+  // Tags: every tag of the dashboards, with how many have it
+  if (route.view === "tags" && !words.length) {
+    const tagCounts = new Map();
+    for (const m of live) for (const tag of m.tags ?? []) tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
+    gallery.innerHTML = '<div class="gallery-head"><h1>Tags</h1></div>' + (tagCounts.size
+      ? `<div class="tag-list">${[...tagCounts].sort().map(([tag, count]) => `<a class="tag" href="#/t/${encodeURIComponent(tag)}">`
+        + `${ICONS.tag}<span>${escapeHtml(tag)}</span><span class="nav-count">${count}</span></a>`).join("")}</div>`
+      : '<p class="empty">No tags yet. A dashboard gets tags from "Rename, move or tag" in its menu.</p>');
+    return;
+  }
+
+  // Pinned, a tag, Archive and search results: every dashboard that matches, newest first
   const shown = all.filter((m) => {
     if (route.view === "archived" ? !m.archived : m.archived) return false;
     if (route.view === "pinned" && !m.pinned) return false;
@@ -527,9 +545,27 @@ function renderGallery() {
     const haystack = [m.slug, m.title, m.description, m.folder, ...(m.tags ?? [])].join(" ").toLowerCase();
     return words.every((w) => haystack.includes(w));
   }).sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? ""));
-  const heading = {pinned: "Pinned", archived: "Archived", tag: `Tag: ${route.value}`}[route.view] ?? "Search";
-  gallery.innerHTML = `<div class="gallery-head"><h1>${escapeHtml(heading)}</h1></div>`
-    + (shown.length ? `<div class="grid">${shown.map((m) => cardHtml(m, theme)).join("")}</div>` : empty);
+  const heading = route.view === "tag"
+    ? `<h1 class="path"><a href="#/tags">Tags</a><span aria-hidden="true">›</span><span>${escapeHtml(route.value)}</span></h1>`
+    : `<h1>${escapeHtml({pinned: "Pinned", archived: "Archive"}[route.view] ?? "Search")}</h1>`;
+  gallery.innerHTML = `<div class="gallery-head">${heading}</div>`
+    + (shown.length ? `<div class="grid">${shown.map((m) => cardHtml(m, theme, true)).join("")}</div>` : empty);
+}
+
+// The folders in the menu, in the order of the main page, or, while the search above them has words, the folders
+// whose path has every word, named by their path
+function renderFolderNav() {
+  const route = parseRoute();
+  const live = [...app.metas.values()].map((r) => r.meta).filter((m) => !m.archived);
+  const words = document.querySelector("#folder-filter").value.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = app.folders.filter((name) => words.every((word) => name.toLowerCase().includes(word)));
+  document.querySelector("#nav-folders").innerHTML = shown.map((name) => {
+    const count = live.filter((m) => m.folder === name || m.folder?.startsWith(`${name}/`)).length;
+    const active = route.view === "folder" && route.value === name ? " active" : "";
+    return `<a class="nav-item${active}" style="--depth:${words.length ? 0 : name.split("/").length - 1}" href="#/f/${encodeURIComponent(name)}">`
+      + `${ICONS.folderLine}<span class="nav-label">${escapeHtml(words.length ? name.split("/").join(" / ") : name.split("/").pop())}</span>`
+      + `<span class="nav-count">${count}</span></a>`;
+  }).join("") || `<p class="nav-empty">${words.length ? "No folder matches." : "No folders yet."}</p>`;
 }
 
 // ---- storage ------------------------------------------------------------------------------------------------
@@ -595,7 +631,9 @@ async function renderStatus() {
   const waiting = (await entries("outbox")).length;
   const status = document.querySelector("#status");
   const error = app.error;
-  status.className = `status${error ? " bad" : ""}`;
+  // its dot: red for an error, amber while something waits or syncs, green once synced
+  const busy = !app.settings || !navigator.onLine || app.refreshing || app.flushing || waiting;
+  status.className = `status${error ? " bad" : busy ? " busy" : ""}`;
   status.textContent = !app.settings ? "Not set up"
     : error?.status === 401 ? "Token refused"
     : error?.retryAt ? `GitHub limit until ${error.retryAt.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}`
@@ -1649,12 +1687,17 @@ document.addEventListener("click", (event) => {
   renderFolderPicker(picker);
 });
 document.querySelector("#menu").addEventListener("click", () => document.body.classList.toggle("nav-open"));
+document.querySelector("#scrim").addEventListener("click", () => document.body.classList.remove("nav-open"));
 document.querySelector("#sidebar").addEventListener("click", (event) => {
   if (event.target.closest("a")) document.body.classList.remove("nav-open");
 });
+document.querySelector("#folder-filter").addEventListener("input", renderFolderNav);
+document.querySelector("#folder-filter").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") document.querySelector("#nav-folders a")?.click(); // Enter opens the first folder found
+});
 document.querySelector("#gallery").addEventListener("error", (event) => {
-  const image = event.target.closest(".thumb img");
-  if (image) image.replaceWith(document.createRange().createContextualFragment(titleCard(app.metas.get(image.closest(".card").dataset.slug).meta)));
+  const image = event.target.closest(".thumb img, .layer img");
+  if (image) image.replaceWith(document.createRange().createContextualFragment(titleCard(app.metas.get(image.closest("[data-slug]").dataset.slug).meta)));
 }, true);
 
 // ---- arranging the main page ------------------------------------------------------------------------------------
