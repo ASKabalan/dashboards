@@ -267,6 +267,7 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / .32); }
 .connector-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid var(--hub-border); font-size: 14px; }
 .connector-row span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 #connectors summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+.connector-logo { width: 20px; height: 20px; margin-right: 8px; vertical-align: -5px; }
 #connectors form { display: grid; gap: 12px; margin-top: 12px; }
 #connectors textarea { font-family: ui-monospace, monospace; font-size: 13px; }
 

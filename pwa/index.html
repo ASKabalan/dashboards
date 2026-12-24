@@ -126,11 +126,20 @@
     <p class="hint">MCP servers that pages call with <code>hub.use("mcp")</code>, as pages on claude.ai call its connectors. Their tokens stay on this device.</p>
     <div id="connector-list"></div>
     <details>
-      <summary>Hugging Face</summary>
+      <summary><img class="connector-logo" src="icons/huggingface.svg" alt="">Hugging Face</summary>
       <form id="connector-hf">
         <label>Token<input name="token" type="password" required autocomplete="off" spellcheck="false" placeholder="hf_…"></label>
         <p class="hint">Make a read token at <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener noreferrer">huggingface.co/settings/tokens</a>.</p>
         <div class="row"><button type="submit" class="primary">Add Hugging Face</button></div>
+      </form>
+    </details>
+    <details>
+      <summary><img class="connector-logo" src="icons/google-calendar.svg" alt="">Google Calendar</summary>
+      <form id="connector-google">
+        <label>Client ID<input name="client" required autocomplete="off" spellcheck="false" placeholder="….apps.googleusercontent.com"></label>
+        <label>Client secret<input name="secret" type="password" required autocomplete="off" spellcheck="false"></label>
+        <p class="hint">Make them with Google's <a href="https://developers.google.com/workspace/calendar/api/guides/configure-mcp-server#quick-setup" target="_blank" rel="noopener noreferrer">quick setup for personal use</a>, with this address as the redirect URI: <code id="google-redirect"></code></p>
+        <div class="row"><button type="submit" class="primary">Sign in with Google</button></div>
       </form>
     </details>
     <details>

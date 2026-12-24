@@ -20,6 +20,8 @@ const ICONS = {
   storage: '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="7.5" ry="2.8"/><path d="M4.5 6v12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8V6M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8"/></svg>',
   folderLine: '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4.3l2 2.2H19a1.5 1.5 0 0 1 1.5 1.5v8.3A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg>',
 };
+// the logos shown beside the connectors at these addresses, in Settings
+const CONNECTOR_LOGOS = {"https://huggingface.co": "icons/huggingface.svg", "https://calendarmcp.googleapis.com": "icons/google-calendar.svg"};
 const ID = /^[A-Za-z0-9._-]{1,128}$/;
 const darkQuery = matchMedia("(prefers-color-scheme: dark)");
 const relative = new Intl.RelativeTimeFormat(undefined, {numeric: "auto"});
@@ -1186,9 +1188,12 @@ function renderSettings() {
   form.token.required = !app.settings?.token;
   form.name.value = app.settings?.name ?? "";
   document.querySelector("#connector-list").innerHTML = app.connectors.map((connector) =>
-    `<div class="connector-row"><span><strong>${escapeHtml(connector.name)}</strong> ${escapeHtml(new URL(connector.url).host)}</span>`
+    `<div class="connector-row"><span>${CONNECTOR_LOGOS[new URL(connector.url).origin]
+      ? `<img class="connector-logo" src="${CONNECTOR_LOGOS[new URL(connector.url).origin]}" alt="">` : ""}`
+    + `<strong>${escapeHtml(connector.name)}</strong> ${escapeHtml(new URL(connector.url).host)}</span>`
     + `<button type="button" data-connector="${escapeHtml(connector.name)}">Remove</button></div>`).join("")
     || '<p class="hint">None yet.</p>';
+  document.querySelector("#google-redirect").textContent = location.origin + location.pathname;
 }
 
 // The connectors, kept on the device. The app then starts again, as the security policy that lets it reach their
@@ -1526,6 +1531,29 @@ document.querySelector("#connector-hf").addEventListener("submit", (event) => {
                   {name: "Hugging Face", url: "https://huggingface.co/mcp", headers: {Authorization: `Bearer ${event.target.token.value.trim()}`}}]);
 });
 
+// Google Calendar: Google's MCP server takes a Google sign-in (OAuth 2.0) with a client of the user's own Google Cloud
+// project (developers.google.com/workspace/calendar/api/guides/configure-mcp-server). The app sends the browser to
+// Google's consent page with a PKCE challenge (RFC 7636), and Google sends it back to the app's address with a code,
+// which the app exchanges at startup (below) for an access token and, with access_type=offline, a refresh token.
+document.querySelector("#connector-google").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const clientId = event.target.client.value.trim();
+  const verifier = base64(crypto.getRandomValues(new Uint8Array(32))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const challenge = base64(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))))
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  // the connector joins the list once Google has answered. Kept here, it lets the app's policy reach the token
+  // endpoint when Google sends the browser back (sw.js).
+  const signIn = {state: crypto.randomUUID(), verifier, redirect: location.origin + location.pathname,
+    connector: {name: "Google Calendar", url: "https://calendarmcp.googleapis.com/mcp/v1", headers: {},
+                oauth: {tokenUrl: "https://oauth2.googleapis.com/token", clientId, clientSecret: event.target.secret.value.trim()}}};
+  await write("settings", "sign-in", signIn);
+  location.assign(`https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({
+    client_id: clientId, redirect_uri: signIn.redirect, response_type: "code", state: signIn.state,
+    scope: ["calendar.calendarlist.readonly", "calendar.events.freebusy", "calendar.events.readonly", "calendar.events"]
+      .map((scope) => `https://www.googleapis.com/auth/${scope}`).join(" "),
+    code_challenge: challenge, code_challenge_method: "S256", access_type: "offline", prompt: "consent"})}`);
+});
+
 // Servers listed in the JSON of other apps: {"mcpServers": {name: {url, headers}}}, VS Code's {"servers": {...}}, or
 // the list alone. A browser reaches a server by its address only: a server started by a command cannot run here.
 document.querySelector("#connector-json").addEventListener("submit", (event) => {
@@ -1636,6 +1664,7 @@ document.querySelector("#separator-form").addEventListener("submit", (event) => 
 document.querySelector("#forget").addEventListener("click", async () => {
   await remove("settings", "settings");
   await remove("settings", "connectors");
+  await remove("settings", "sign-in");
   for (const store of ["state", "meta", "manifests", "docs", "outbox", "kept"]) await clear(store);
   await caches.delete(BLOB_CACHE);
   Object.assign(app, {settings: null, connectors: [], tree: null, error: null, syncedAt: null});
@@ -2015,6 +2044,34 @@ function route() {
 
 app.settings = (await read("settings", "settings")) ?? null;
 app.connectors = (await read("settings", "connectors")) ?? [];
+// the end of a sign-in (Google Calendar, above): Google sends the browser back with state and code, or state and
+// error. With the code, the connector joins the list with its tokens, in place of one of the same name.
+const signIn = await read("settings", "sign-in");
+const signInAnswer = new URLSearchParams(location.search);
+if (signIn && signInAnswer.has("state")) {
+  history.replaceState(null, "", `${location.pathname}#/settings`);
+  await remove("settings", "sign-in");
+  const {connector} = signIn;
+  let failure = signInAnswer.get("state") !== signIn.state ? "the answer does not match the sign-in" : signInAnswer.get("error");
+  if (!failure) {
+    try {
+      const response = await fetch(connector.oauth.tokenUrl, {method: "POST", cache: "no-store", body: new URLSearchParams({
+        grant_type: "authorization_code", code: signInAnswer.get("code"), redirect_uri: signIn.redirect,
+        client_id: connector.oauth.clientId, client_secret: connector.oauth.clientSecret, code_verifier: signIn.verifier})});
+      const tokens = await response.json();
+      if (!response.ok) failure = tokens.error_description ?? tokens.error ?? `the token endpoint answered ${response.status}`;
+      else {
+        app.connectors = [...app.connectors.filter((candidate) => candidate.name !== connector.name), {...connector,
+          headers: {Authorization: `Bearer ${tokens.access_token}`},
+          oauth: {...connector.oauth, refreshToken: tokens.refresh_token, expiresAt: Date.now() + tokens.expires_in * 1000}}];
+        await write("settings", "connectors", app.connectors);
+      }
+    } catch (error) {
+      failure = error.message;
+    }
+  }
+  document.querySelector("#connector-result").textContent = failure ? `${connector.name} is not connected: ${failure}.` : `${connector.name} is connected.`;
+}
 // connector results past their lifetime (lib/mcp.js)
 for (const [key, stored] of await entries("state", "call:")) if (stored.until < Date.now()) await remove("state", key);
 app.theme = (await read("settings", "theme")) ?? null;

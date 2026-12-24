@@ -3,7 +3,8 @@
 // page never sees them. Transport: Streamable HTTP of the MCP specification, version 2025-06-18
 // (modelcontextprotocol.io/specification/2025-06-18/basic/transports). Each JSON-RPC message is POSTed to the
 // server's address, and its response comes as one JSON body or in a stream of server-sent events. A server may give
-// a session id at initialize, which every later request carries, and answers 404 once it has closed that session.
+// a session id at initialize, which every later request carries with the protocol version, and answers 404 once it
+// has closed that session. A server without sessions gets neither header: Google's refuses both in a browser.
 import {read, write} from "./store.js";
 
 const PROTOCOL = "2025-06-18";
@@ -22,7 +23,7 @@ async function sendToConnector(connector, session, message) {
     response = await fetch(connector.url, {
       method: "POST", cache: "no-store", signal: AbortSignal.timeout(120000),
       headers: {...connector.headers, "Content-Type": "application/json", Accept: "application/json, text/event-stream",
-                ...(session?.id ? {"Mcp-Session-Id": session.id} : {}), ...(session ? {"MCP-Protocol-Version": session.version} : {})},
+                ...(session?.id ? {"Mcp-Session-Id": session.id, "MCP-Protocol-Version": session.version} : {})},
       body: JSON.stringify(message),
     });
   } catch (error) {
@@ -33,7 +34,7 @@ async function sendToConnector(connector, session, message) {
     throw connectorError("upstream_error", connector.name, `${connector.name} closed the session.`, {expired: true});
   }
   if (response.status === 401 || response.status === 403) {
-    throw connectorError("needs_reauth", connector.name, `${connector.name} refused the token: set it again in the app's Settings, under Connectors.`);
+    throw connectorError("needs_reauth", connector.name, `${connector.name} refused the token: connect it again in the app's Settings, under Connectors.`);
   }
   if (response.status === 429 || response.status >= 500) {
     throw connectorError("server_unavailable", connector.name, `${connector.name} answered ${response.status}.`, {retryable: true});
@@ -95,6 +96,31 @@ async function requestConnector(connector, method, params) {
   }
 }
 
+// A connector signed in with OAuth (Google Calendar, app.js) as it is, or with a new access token when its own has
+// expired or will within a minute. The refresh token gives the new one, which is kept with the connector.
+async function renewSignIn(connector) {
+  if (!connector.oauth?.refreshToken || connector.oauth.expiresAt > Date.now() + 60000) return connector;
+  let response;
+  try {
+    response = await fetch(connector.oauth.tokenUrl, {method: "POST", cache: "no-store", body: new URLSearchParams({
+      grant_type: "refresh_token", refresh_token: connector.oauth.refreshToken,
+      client_id: connector.oauth.clientId, client_secret: connector.oauth.clientSecret})});
+  } catch (error) {
+    throw connectorError("server_unavailable", connector.name, `${connector.name} cannot renew its sign-in (${error.message}).`, {retryable: true});
+  }
+  const tokens = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw connectorError("needs_reauth", connector.name, `${connector.name} refused to renew the sign-in `
+      + `(${tokens.error_description ?? tokens.error ?? response.status}): sign in again in the app's Settings, under Connectors.`);
+  }
+  const renewed = {...connector, headers: {...connector.headers, Authorization: `Bearer ${tokens.access_token}`},
+                   oauth: {...connector.oauth, refreshToken: tokens.refresh_token ?? connector.oauth.refreshToken,
+                           expiresAt: Date.now() + tokens.expires_in * 1000}};
+  await write("settings", "connectors", ((await read("settings", "connectors")) ?? [])
+    .map((candidate) => candidate.name === connector.name ? renewed : candidate));
+  return renewed;
+}
+
 // A call's identity: its JSON with the keys of every object in order, so that the order of an input's keys does not count.
 function sortedJson(value) {
   if (Array.isArray(value)) return `[${value.map(sortedJson).join(",")}]`;
@@ -120,7 +146,7 @@ export async function callConnectorTool(slug, server, tool, input, cache) {
     const age = stored ? Date.now() - stored.storedAt : Infinity;
     if (age < Math.min(cache.staleTime ?? 0, gcTime)) return {...stored.result, cache: {storedAt: stored.storedAt, revalidating: false}};
   }
-  const result = await requestConnector(connector, "tools/call", {name: tool, arguments: input ?? {}});
+  const result = await requestConnector(await renewSignIn(connector), "tools/call", {name: tool, arguments: input ?? {}});
   const text = result?.content?.find((block) => block.type === "text")?.text;
   if (result?.isError) throw connectorError("tool_error", server, text ?? `${tool} reported a failure.`, {result});
   let payload = result?.structuredContent;
@@ -145,9 +171,10 @@ export async function listConnectorTools(server) {
     const tools = [];
     let authStatus = "connected";
     try {
+      const signedIn = await renewSignIn(connector);
       let cursor;
       do {
-        const listed = await requestConnector(connector, "tools/list", cursor ? {cursor} : {});
+        const listed = await requestConnector(signedIn, "tools/list", cursor ? {cursor} : {});
         for (const tool of listed?.tools ?? []) tools.push({name: tool.name, description: tool.description ?? "", annotations: tool.annotations});
         cursor = listed?.nextCursor;
       } while (cursor);

@@ -63,7 +63,7 @@ params.set({tab: "plots"}); // merges, then updates the address
 
 ## Connectors: `hub.use("mcp")`
 
-The app's Settings list MCP servers under Connectors: Hugging Face, or any server with an https:// address. A page calls their tools by the connector's name, and the app sends each call with the connector's token, which the page never sees. The calls have the shapes of claude.ai's `mcp` capability, so a page made for claude.ai needs `claude.use("mcp")` changed to `hub.use("mcp")` and nothing else.
+The app's Settings list MCP servers under Connectors: Hugging Face, Google Calendar (signed in with Google), or any server with an https:// address. A page calls their tools by the connector's name, and the app sends each call with the connector's token, which the page never sees. The calls have the shapes of claude.ai's `mcp` capability, so a page made for claude.ai needs `claude.use("mcp")` changed to `hub.use("mcp")` and nothing else.
 
 ```js
 const mcp = await hub.use("mcp");
@@ -81,7 +81,7 @@ const {servers} = await mcp.listTools();  // [{server, authStatus, tools: [{name
 - A result is kept on the device only when the call passes `cache`. It is served while it is younger than `staleTime`, kept for `gcTime` (5 minutes by default, a week at most), and read again from the server with `refresh: true`. Kept results let the page work offline.
 - A failed call rejects with `error.code`:
   - `server_not_connected`: no connector of that name in Settings;
-  - `needs_reauth`: the server refused the token;
+  - `needs_reauth`: the server refused the token, or the Google sign-in must be done again;
   - `server_unavailable`: the device is offline or the server cannot be reached, with `retryable: true`;
   - `tool_error`: the tool reported a failure, and `error.result` is its result;
   - `upstream_error`: any other failure.

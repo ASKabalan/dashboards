@@ -9,7 +9,7 @@ const BUILD = "__BUILD__"; // replaced by the commit id when the site is deploye
 const SHELL_CACHE = `hub-shell-${BUILD}`;
 const SHELL_FILES = ["./", "index.html", "app.css", "app.js", "lib/store.js", "lib/github.js", "lib/mcp.js", "lib/js-draw.js", "manifest.webmanifest",
                      "runtime/hub.js", "runtime/tokens.css", "runtime/dash.js", "runtime/d3.min.js",
-                     "icons/icon.svg", "icons/icon-192.png",
+                     "icons/icon.svg", "icons/icon-192.png", "icons/huggingface.svg", "icons/google-calendar.svg",
                      "icons/icon-512.png", "icons/icon-maskable-512.png"];
 const TYPES = {
   html: "text/html; charset=utf-8", htm: "text/html; charset=utf-8", css: "text/css; charset=utf-8",
@@ -50,12 +50,15 @@ self.addEventListener("fetch", (event) => {
 });
 
 // The app's page. Its security policy lets it reach GitHub and, once served from here, the addresses of the
-// connectors set in Settings (lib/mcp.js), and no other site.
+// connectors set in Settings (lib/mcp.js) and of the token endpoints of those signed in with OAuth, or being signed
+// in (app.js), and no other site.
 async function serveApp(request) {
   const page = (await caches.match(request, {ignoreSearch: true})) ?? (await fetch(request));
   const connectors = (await read("settings", "connectors").catch(() => null)) ?? [];
-  const origins = connectors.filter((connector) => URL.canParse(connector.url) && new URL(connector.url).protocol === "https:")
-    .map((connector) => ` ${new URL(connector.url).origin}`).join("");
+  const signIn = await read("settings", "sign-in").catch(() => null);
+  const origins = [...connectors, signIn?.connector].filter(Boolean).flatMap((connector) => [connector.url, connector.oauth?.tokenUrl])
+    .filter((address) => address && URL.canParse(address) && new URL(address).protocol === "https:")
+    .map((address) => ` ${new URL(address).origin}`).join("");
   const text = (await page.text()).replace("connect-src 'self' https://api.github.com", `connect-src 'self' https://api.github.com${origins}`);
   return new Response(text, {status: page.status, headers: {"Content-Type": "text/html; charset=utf-8"}});
 }
