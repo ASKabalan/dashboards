@@ -39,7 +39,7 @@ const app = {
   menuSlug: null,
   usage: null,             // {usage, quota}: what this device's storage holds and allows, as the browser estimates it
   galleryHash: null,       // the gallery view that the viewer's back button returns to
-  separatorEdit: null,     // {block, id}: the separator the dialog adds (id null) or changes
+  separatorEdit: null,     // {id}: the separator the dialog adds (id null) or changes
   drag: {press: null, active: null, droppedAt: 0}, // a press on the main page, and what it drags
   folders: [],             // every folder, in the order of the main page, for the menus
   menuFolder: null,        // the folder whose menu is open
@@ -411,17 +411,22 @@ function whenText(iso) {
   return relative.format(0, "minute");
 }
 
-// A folder's subfolders and dashboards ("" is the top level), with their separators, in the order kept in
-// hub.json's layout. Those the layout does not list come first: folders by name, dashboards newest first.
+// A folder's subfolders, dashboards and separators ("" is the top level), in one list in the order kept in
+// hub.json's layout, keyed as on the page: "f:" and a folder, "d:" and a dashboard's slug. Those the layout does
+// not list come first: folders by name, then dashboards newest first. A layout saved before 2026-12-24 holds two
+// lists, folders then dashboards, each after the folders or dashboards it does not list.
 function folderContent(container, folderNames, live) {
   const stored = app.hub.layout?.[container] ?? {};
-  const subfolders = [...folderNames].filter((name) => parentFolder(name) === container).sort();
+  const subfolders = [...folderNames].filter((name) => parentFolder(name) === container).sort().map((name) => `f:${name}`);
   const slugs = live.filter((m) => (m.folder ?? "") === container)
-    .sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? "")).map((m) => m.slug);
-  const folders = [...new Set(stored.folders ?? [])].filter((item) => item?.separator !== undefined || subfolders.includes(item));
-  const dashboards = [...new Set(stored.dashboards ?? [])].filter((item) => item?.separator !== undefined || slugs.includes(item));
-  return {folders: [...subfolders.filter((name) => !folders.includes(name)), ...folders],
-          dashboards: [...slugs.filter((slug) => !dashboards.includes(slug)), ...dashboards]};
+    .sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? "")).map((m) => `d:${m.slug}`);
+  const lists = stored.items ? [[[...subfolders, ...slugs], stored.items]]
+    : [[subfolders, (stored.folders ?? []).map((item) => typeof item === "string" ? `f:${item}` : item)],
+       [slugs, (stored.dashboards ?? []).map((item) => typeof item === "string" ? `d:${item}` : item)]];
+  return lists.flatMap(([present, kept]) => {
+    const arranged = [...new Set(kept)].filter((item) => item?.separator !== undefined || present.includes(item));
+    return [...present.filter((key) => !arranged.includes(key)), ...arranged];
+  });
 }
 
 // the folder a folder sits in: "Research" for "Research/Spherical", "" (the top level) for "Research"
@@ -431,8 +436,8 @@ function parentFolder(name) {
 
 // every folder in the order of the main page, each followed by the folders inside it
 function folderOrder(container, folderNames, live) {
-  return folderContent(container, folderNames, live).folders.filter((item) => typeof item === "string")
-    .flatMap((name) => [name, ...folderOrder(name, folderNames, live)]);
+  return folderContent(container, folderNames, live).filter((item) => typeof item === "string" && item.startsWith("f:"))
+    .map((item) => item.slice(2)).flatMap((name) => [name, ...folderOrder(name, folderNames, live)]);
 }
 
 // every folder in alphabetical order, each followed by the folders inside it, for the folder menus
@@ -492,7 +497,7 @@ function renderGallery() {
     : all.length === 0 ? '<p class="empty">Nothing published yet. Agents publish with <code>dashboard publish</code>.</p>'
     : '<p class="empty">No artifact matches.</p>';
 
-  // Home and the folders, when not searching: the folders inside, then the dashboards, in the order they were dragged into
+  // Home and the folders, when not searching: the folders, dashboards and separators inside, in the order they were dragged into
   if ((route.view === "home" || route.view === "folder") && !words.length) {
     const container = route.view === "home" ? "" : route.value;
     const content = folderContent(container, folderNames, live);
@@ -509,26 +514,24 @@ function renderGallery() {
       : `<button type="button" class="head-button" data-action="keep-folder">${ICONS.offline}Keep this folder offline</button>`;
     // A folder's card shows a cascade of what it holds: its first dashboards in the order of its page, then the newest
     // of the folders inside it. The first is in front and the next two show behind it, or blank cards when it holds fewer.
-    const folderItems = content.folders.map((item) => {
+    const itemsHtml = content.map((item) => {
       if (typeof item !== "string") return separatorHtml(item);
-      const held = live.filter((m) => m.folder === item || m.folder?.startsWith(`${item}/`));
-      const stack = [...folderContent(item, folderNames, live).dashboards.filter((d) => typeof d === "string"),
-                     ...held.filter((m) => m.folder !== item).sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? "")).map((m) => m.slug)].slice(0, 3);
+      if (item.startsWith("d:")) return cardHtml(app.metas.get(item.slice(2)).meta, theme, false);
+      const name = item.slice(2);
+      const held = live.filter((m) => m.folder === name || m.folder?.startsWith(`${name}/`));
+      const stack = [...folderContent(name, folderNames, live).filter((key) => typeof key === "string" && key.startsWith("d:")).map((key) => key.slice(2)),
+                     ...held.filter((m) => m.folder !== name).sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? "")).map((m) => m.slug)].slice(0, 3);
       const layers = [3, 2, 1].map((n) => stack[n - 1]
         ? `<span class="layer l${n}" data-slug="${stack[n - 1]}">${pictureHtml(app.metas.get(stack[n - 1]).meta, theme)}</span>`
         : `<span class="layer l${n} blank">${n === 1 ? ICONS.folderLine : ""}</span>`).join("");
-      return `<a class="folder-tile" data-key="f:${escapeHtml(item)}" data-folder="${escapeHtml(item)}" href="#/f/${encodeURIComponent(item)}" draggable="false">`
-        + `<span class="stack">${layers}</span><span class="ft-label"><span class="ft-name">${escapeHtml(item.split("/").pop())}</span>`
+      return `<a class="folder-tile" data-key="f:${escapeHtml(name)}" data-folder="${escapeHtml(name)}" href="#/f/${encodeURIComponent(name)}" draggable="false">`
+        + `<span class="stack">${layers}</span><span class="ft-label"><span class="ft-name">${escapeHtml(name.split("/").pop())}</span>`
         + `<span class="ft-count">${held.length}</span></span></a>`;
     }).join("");
-    const dashboardItems = content.dashboards.map((item) => typeof item !== "string" ? separatorHtml(item)
-      : cardHtml(app.metas.get(item).meta, theme, false)).join("");
     gallery.innerHTML = `<div class="gallery-head">${path}${keepFolder}</div>`
-      + (content.folders.length ? `<div class="arranged folders" data-block="folders" data-container="${escapeHtml(container)}">${folderItems}</div>`
-        + '<button type="button" class="add-separator" data-action="add-separator" data-block="folders">+ Separator</button>' : "")
-      + (content.dashboards.length ? `<div class="arranged dashboards" data-block="dashboards" data-container="${escapeHtml(container)}">${dashboardItems}</div>`
-        + '<button type="button" class="add-separator" data-action="add-separator" data-block="dashboards">+ Separator</button>' : "")
-      + (content.folders.length || content.dashboards.length ? "" : container ? '<p class="empty">This folder is empty.</p>' : empty);
+      + (content.length ? `<div class="arranged" data-container="${escapeHtml(container)}">${itemsHtml}</div>`
+        + '<button type="button" class="add-separator" data-action="add-separator">+ Separator</button>'
+        : container ? '<p class="empty">This folder is empty.</p>' : empty);
     return;
   }
 
@@ -1257,8 +1260,12 @@ async function relocateFolder(from, to) {
                                      ...containers.filter(([name]) => relocatedName(name, from, to) !== name)]) {
     const key = relocatedName(container, from, to);
     if (key in layout) continue;
-    layout[key] = {...blocks, folders: [...new Set((blocks.folders ?? []).map((item) => typeof item === "string" ? relocatedName(item, from, to) : item))]
-      .filter((item) => item !== key && item !== "")};
+    // a layout saved before 2026-12-24 keeps its two lists
+    layout[key] = blocks.items
+      ? {items: [...new Set(blocks.items.map((item) => typeof item === "string" && item.startsWith("f:") ? `f:${relocatedName(item.slice(2), from, to)}` : item))]
+          .filter((item) => item !== `f:${key}` && item !== "f:")}
+      : {...blocks, folders: [...new Set((blocks.folders ?? []).map((item) => typeof item === "string" ? relocatedName(item, from, to) : item))]
+          .filter((item) => item !== key && item !== "")};
   }
   await saveHub({folders: [...new Set((app.hub.folders ?? []).map((name) => relocatedName(name, from, to)).filter(Boolean))], layout});
   const route = parseRoute();
@@ -1451,7 +1458,7 @@ document.addEventListener("click", async (event) => {
     renderGallery();
     refreshUsage();
   }
-  else if (action === "add-separator") editSeparator(target.dataset.block, null, "");
+  else if (action === "add-separator") editSeparator(null, "");
   else if (action === "separator") openItemMenu(target.closest("[data-key]"));
   else if (action === "folder-edit") {
     const form = document.querySelector("#folder-form");
@@ -1554,7 +1561,7 @@ document.querySelector("#artifact-delete-form").addEventListener("submit", async
 
 document.querySelector("#separator-form").addEventListener("submit", (event) => {
   const choice = event.submitter?.value;
-  const block = document.querySelector(`#gallery .arranged[data-block="${app.separatorEdit.block}"]`);
+  const block = document.querySelector("#gallery .arranged");
   if ((choice !== "save" && choice !== "delete") || !block) return;
   const id = app.separatorEdit.id;
   const label = event.target.label.value.trim();
@@ -1755,11 +1762,10 @@ document.querySelector("#gallery").addEventListener("error", (event) => {
 
 // ---- arranging the main page ------------------------------------------------------------------------------------
 
-// the items of an arranged block as they are on the screen, in the form that hub.json's layout keeps them
+// the items of the arranged block as they are on the screen, in the form that hub.json's layout keeps them
 function blockItems(block) {
-  const separators = (app.hub.layout?.[block.dataset.container]?.[block.dataset.block] ?? []).filter((item) => item?.separator !== undefined);
   return [...block.querySelectorAll(":scope > [data-key]")].map((element) => element.dataset.key.startsWith("s:")
-    ? separators.find((item) => item.id === element.dataset.key.slice(2)) : element.dataset.key.slice(2)).filter((item) => item !== undefined);
+    ? {separator: element.textContent, id: element.dataset.key.slice(2)} : element.dataset.key);
 }
 
 // hub.json changed on this device: kept here at once, and sent with the other writes
@@ -1773,10 +1779,9 @@ async function saveHub(changes) {
   flushSoon();
 }
 
-// Keep a block's new order in hub.json's layout
+// Keep the block's new order in hub.json's layout, as one list
 function saveLayout(block, items) {
-  const container = block.dataset.container;
-  return saveHub({layout: {...app.hub.layout, [container]: {...app.hub.layout?.[container], [block.dataset.block]: items}}});
+  return saveHub({layout: {...app.hub.layout, [block.dataset.container]: {items}}});
 }
 
 // the menu of what a long press or a right-click is on: a folder, a dashboard or a separator
@@ -1785,12 +1790,12 @@ function openItemMenu(item) {
   else if (item.classList.contains("card")) openActions(item.dataset.slug);
   else {
     const separator = blockItems(item.parentElement).find((other) => other?.id === item.dataset.key.slice(2));
-    editSeparator(item.parentElement.dataset.block, separator.id, separator.separator);
+    editSeparator(separator.id, separator.separator);
   }
 }
 
-function editSeparator(block, id, label) {
-  app.separatorEdit = {block, id};
+function editSeparator(id, label) {
+  app.separatorEdit = {id};
   const dialog = document.querySelector("#separator");
   dialog.querySelector("form").label.value = label;
   dialog.querySelector('button[value="delete"]').hidden = id === null;
@@ -1799,8 +1804,9 @@ function editSeparator(block, id, label) {
 
 // A mouse drags a folder, a dashboard or a separator once it moves, and a right-click opens its menu. A finger or a
 // pen lifts it with a long press: let go and its menu opens, move and it is dragged; a swipe still scrolls the page.
-// A dashboard dropped on a folder, or on a folder of the path above, moves into it. Search results and the other
-// lists are not arranged: there a long press only opens the menu.
+// A dashboard dropped on the middle half of a folder, or on a folder of the path above, moves into it. Dropped on
+// the left or right quarter of a folder, it takes a place beside it. Search results and the other lists are not
+// arranged: there a long press only opens the menu.
 document.querySelector("#gallery").addEventListener("pointerdown", (event) => {
   const item = event.target.closest(".arranged > [data-key], .grid > .card");
   if (!item || event.button !== 0 || event.target.closest(".more")) return;
@@ -1871,7 +1877,10 @@ function moveDrag(x, y) {
   active.ghost.style.left = `${x - active.dx}px`;
   active.ghost.style.top = `${y - active.dy}px`;
   const under = document.elementFromPoint(x, y);
-  const into = active.item.dataset.key.startsWith("d:") ? under?.closest("#gallery [data-folder]") ?? null : null;
+  const folder = active.item.dataset.key.startsWith("d:") ? under?.closest("#gallery [data-folder]") ?? null : null;
+  const folderBox = folder?.getBoundingClientRect();
+  const into = folder && (!folder.classList.contains("folder-tile")
+    || Math.abs(x - folderBox.left - folderBox.width / 2) < folderBox.width / 4) ? folder : null;
   if (into !== active.into) {
     active.into?.classList.remove("drop-into");
     into?.classList.add("drop-into");

@@ -40,14 +40,15 @@ artifacts/<slug>/notes/<thread>/<entry>.png  a handwritten comment or reply, and
 
 ```json
 {"version": 1, "title": "Dashboard", "folders": ["Research", "Research/Spherical"],
- "layout": {"": {"folders": ["Research", {"separator": "Reviews", "id": "3f9a1c2e"}],
-                 "dashboards": ["compute-jobs"]}}}
+ "layout": {"": {"items": ["f:Research", {"separator": "Reviews", "id": "3f9a1c2e"}, "d:compute-jobs"]}}}
 ```
 
-`layout` is written by the app when folders and dashboards are dragged into place. For each folder (`""` is the
-top level) it holds the order of the folders inside it and of its dashboards, with the separators placed among
-them. Folders and dashboards it does not list come first: folders by name, dashboards newest first. The tools
-keep `layout` as it is.
+`layout` is written by the app when folders, dashboards and separators are dragged into place. For each folder
+(`""` is the top level) it holds one list, `items`, in the order shown: the folders inside it (`"f:"` and the
+folder's path), its dashboards (`"d:"` and the slug) and the separators. Folders and dashboards it does not list
+come first: folders by name, then dashboards newest first. A layout written before 2026-12-24 holds two lists
+instead, `folders` (paths) and `dashboards` (slugs), shown one after the other, and the app still reads it. The
+tools keep `layout` as it is.
 
 ## Comments: `notes/<thread>.json`
 

@@ -241,7 +241,6 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / .32); }
 .path a:first-child { padding-left: 0; }
 .path span[aria-hidden] { color: var(--hub-muted); font-weight: 400; }
 .arranged { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 18px; }
-.arranged.folders { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 18px; }
 .arranged > [data-key] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .separator { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; min-height: 30px; margin-top: 4px; cursor: pointer;
              color: var(--hub-muted); font-size: 13px; font-weight: 600; letter-spacing: .02em; }
@@ -289,7 +288,6 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / .32); }
   #gallery { padding: 16px 14px 44px; }
   .gallery-head h1 { font-size: 22px; }
   .grid, .arranged { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
-  .arranged.folders { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
   .folder-tile { gap: 10px; padding: 10px; }
   .card-body { padding: 10px 40px 12px 12px; }
   #keep { display: none; } /* on a phone, Keep offline is in the menu (…), which leaves the title room */
