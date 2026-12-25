@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com https://mcp.notion.com/register; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'">
 <meta name="theme-color" content="#faf9f6" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1a1917" media="(prefers-color-scheme: dark)">
 <title>Dashboard</title>
@@ -140,6 +140,13 @@
         <label>Client secret<input name="secret" type="password" required autocomplete="off" spellcheck="false"></label>
         <p class="hint">Make them with Google's <a href="https://developers.google.com/workspace/calendar/api/guides/configure-mcp-server#quick-setup" target="_blank" rel="noopener noreferrer">quick setup for personal use</a>, with this address as the redirect URI: <code id="google-redirect"></code></p>
         <div class="row"><button type="submit" class="primary">Sign in with Google</button></div>
+      </form>
+    </details>
+    <details>
+      <summary><img class="connector-logo" src="icons/notion.svg" alt="">Notion</summary>
+      <form id="connector-notion">
+        <p class="hint">The app registers itself with Notion, and Notion then asks you to sign in.</p>
+        <div class="row"><button type="submit" class="primary">Sign in with Notion</button></div>
       </form>
     </details>
     <details>

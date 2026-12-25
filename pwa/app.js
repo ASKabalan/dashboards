@@ -21,7 +21,8 @@ const ICONS = {
   folderLine: '<svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4.3l2 2.2H19a1.5 1.5 0 0 1 1.5 1.5v8.3A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg>',
 };
 // the logos shown beside the connectors at these addresses, in Settings
-const CONNECTOR_LOGOS = {"https://huggingface.co": "icons/huggingface.svg", "https://calendarmcp.googleapis.com": "icons/google-calendar.svg"};
+const CONNECTOR_LOGOS = {"https://huggingface.co": "icons/huggingface.svg", "https://calendarmcp.googleapis.com": "icons/google-calendar.svg",
+                         "https://mcp.notion.com": "icons/notion.svg"};
 const ID = /^[A-Za-z0-9._-]{1,128}$/;
 const darkQuery = matchMedia("(prefers-color-scheme: dark)");
 const relative = new Intl.RelativeTimeFormat(undefined, {numeric: "auto"});
@@ -1554,6 +1555,36 @@ document.querySelector("#connector-google").addEventListener("submit", async (ev
     code_challenge: challenge, code_challenge_method: "S256", access_type: "offline", prompt: "consent"})}`);
 });
 
+// Notion: its MCP server takes a Notion sign-in (OAuth 2.1) with a client that the app registers there first, by
+// dynamic client registration (RFC 7591), as the MCP specification asks of a client that has none
+// (modelcontextprotocol.io/specification/2025-06-18/basic/authorization). The rest is as for Google, with the address
+// of the server as resource in every request for a token (RFC 8707), and the scope named in its 401 answers.
+document.querySelector("#connector-notion").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const redirect = location.origin + location.pathname;
+  let client;
+  try {
+    const response = await fetch("https://mcp.notion.com/register", {method: "POST", cache: "no-store", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({client_name: "Dashboard", redirect_uris: [redirect], grant_types: ["authorization_code", "refresh_token"],
+                            response_types: ["code"], token_endpoint_auth_method: "none"})});
+    client = await response.json();
+    if (!response.ok) throw new Error(client.error_description ?? client.error ?? `the registration answered ${response.status}`);
+  } catch (error) {
+    document.querySelector("#connector-result").textContent = `Notion is not connected: ${error.message}.`;
+    return;
+  }
+  const verifier = base64(crypto.getRandomValues(new Uint8Array(32))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const challenge = base64(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))))
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const signIn = {state: crypto.randomUUID(), verifier, redirect,
+    connector: {name: "Notion", url: "https://mcp.notion.com/mcp", headers: {},
+                oauth: {tokenUrl: "https://mcp.notion.com/token", clientId: client.client_id, resource: "https://mcp.notion.com/mcp"}}};
+  await write("settings", "sign-in", signIn);
+  location.assign(`https://mcp.notion.com/authorize?${new URLSearchParams({
+    client_id: client.client_id, redirect_uri: redirect, response_type: "code", state: signIn.state, scope: "default",
+    resource: signIn.connector.oauth.resource, code_challenge: challenge, code_challenge_method: "S256"})}`);
+});
+
 // Servers listed in the JSON of other apps: {"mcpServers": {name: {url, headers}}}, VS Code's {"servers": {...}}, or
 // the list alone. A browser reaches a server by its address only: a server started by a command cannot run here.
 document.querySelector("#connector-json").addEventListener("submit", (event) => {
@@ -2044,8 +2075,8 @@ function route() {
 
 app.settings = (await read("settings", "settings")) ?? null;
 app.connectors = (await read("settings", "connectors")) ?? [];
-// the end of a sign-in (Google Calendar, above): Google sends the browser back with state and code, or state and
-// error. With the code, the connector joins the list with its tokens, in place of one of the same name.
+// the end of a sign-in (Google Calendar and Notion, above): the server sends the browser back with state and code, or
+// state and error. With the code, the connector joins the list with its tokens, in place of one of the same name.
 const signIn = await read("settings", "sign-in");
 const signInAnswer = new URLSearchParams(location.search);
 if (signIn && signInAnswer.has("state")) {
@@ -2057,7 +2088,10 @@ if (signIn && signInAnswer.has("state")) {
     try {
       const response = await fetch(connector.oauth.tokenUrl, {method: "POST", cache: "no-store", body: new URLSearchParams({
         grant_type: "authorization_code", code: signInAnswer.get("code"), redirect_uri: signIn.redirect,
-        client_id: connector.oauth.clientId, client_secret: connector.oauth.clientSecret, code_verifier: signIn.verifier})});
+        client_id: connector.oauth.clientId, code_verifier: signIn.verifier,
+        // Google's client has a secret, and Notion's tokens name their server
+        ...(connector.oauth.clientSecret ? {client_secret: connector.oauth.clientSecret} : {}),
+        ...(connector.oauth.resource ? {resource: connector.oauth.resource} : {})})});
       const tokens = await response.json();
       if (!response.ok) failure = tokens.error_description ?? tokens.error ?? `the token endpoint answered ${response.status}`;
       else {

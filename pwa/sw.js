@@ -9,7 +9,7 @@ const BUILD = "__BUILD__"; // replaced by the commit id when the site is deploye
 const SHELL_CACHE = `hub-shell-${BUILD}`;
 const SHELL_FILES = ["./", "index.html", "app.css", "app.js", "lib/store.js", "lib/github.js", "lib/mcp.js", "lib/js-draw.js", "manifest.webmanifest",
                      "runtime/hub.js", "runtime/tokens.css", "runtime/dash.js", "runtime/d3.min.js",
-                     "icons/icon.svg", "icons/icon-192.png", "icons/huggingface.svg", "icons/google-calendar.svg",
+                     "icons/icon.svg", "icons/icon-192.png", "icons/huggingface.svg", "icons/google-calendar.svg", "icons/notion.svg",
                      "icons/icon-512.png", "icons/icon-maskable-512.png"];
 const TYPES = {
   html: "text/html; charset=utf-8", htm: "text/html; charset=utf-8", css: "text/css; charset=utf-8",
@@ -49,9 +49,9 @@ self.addEventListener("fetch", (event) => {
   else event.respondWith(caches.match(event.request, {ignoreSearch: true}).then((hit) => hit ?? fetch(event.request)));
 });
 
-// The app's page. Its security policy lets it reach GitHub and, once served from here, the addresses of the
-// connectors set in Settings (lib/mcp.js) and of the token endpoints of those signed in with OAuth, or being signed
-// in (app.js), and no other site.
+// The app's page. Its security policy lets it reach GitHub, the address where the app registers itself with Notion
+// (app.js) and, once served from here, the addresses of the connectors set in Settings (lib/mcp.js) and of the token
+// endpoints of those signed in with OAuth, or being signed in (app.js), and no other site.
 async function serveApp(request) {
   const page = (await caches.match(request, {ignoreSearch: true})) ?? (await fetch(request));
   const connectors = (await read("settings", "connectors").catch(() => null)) ?? [];

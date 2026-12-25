@@ -96,15 +96,16 @@ async function requestConnector(connector, method, params) {
   }
 }
 
-// A connector signed in with OAuth (Google Calendar, app.js) as it is, or with a new access token when its own has
-// expired or will within a minute. The refresh token gives the new one, which is kept with the connector.
+// A connector signed in with OAuth (Google Calendar or Notion, app.js) as it is, or with a new access token when its
+// own has expired or will within a minute. The refresh token gives the new one, which is kept with the connector.
 async function renewSignIn(connector) {
   if (!connector.oauth?.refreshToken || connector.oauth.expiresAt > Date.now() + 60000) return connector;
   let response;
   try {
     response = await fetch(connector.oauth.tokenUrl, {method: "POST", cache: "no-store", body: new URLSearchParams({
-      grant_type: "refresh_token", refresh_token: connector.oauth.refreshToken,
-      client_id: connector.oauth.clientId, client_secret: connector.oauth.clientSecret})});
+      grant_type: "refresh_token", refresh_token: connector.oauth.refreshToken, client_id: connector.oauth.clientId,
+      ...(connector.oauth.clientSecret ? {client_secret: connector.oauth.clientSecret} : {}),
+      ...(connector.oauth.resource ? {resource: connector.oauth.resource} : {})})});
   } catch (error) {
     throw connectorError("server_unavailable", connector.name, `${connector.name} cannot renew its sign-in (${error.message}).`, {retryable: true});
   }
